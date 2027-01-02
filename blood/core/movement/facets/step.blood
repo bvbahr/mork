@@ -5,7 +5,8 @@
 /// past which the sums run out, is refused: a body there stays, overlaps the ground and is not borne.
 namespace core.movement.facets
 
-/// The feet of a body at `position`, in units from its chunk's low corner. A position is put on the grid here.
+/// The feet of a body at `position`, in units from its chunk's low corner. A position is put on the grid here. Ask
+/// `is_valid` of it first: the feet of one outside its chunk can lie where the sums run out.
 pub fn feet_of(position: core.actors.position.MorkPosition) -> [i32; 3] {
     [units(position.offset[0]), units(position.offset[1]), units(position.offset[2])]
 }
@@ -209,7 +210,7 @@ priv fn may_jump(reach: Reach, state: core.movement.ActorState, input: core.move
 }
 
 /// Whether something bears an actor of `reach`'s kind at `position`, a solid that does or a ladder run's top, as the step
-/// would find it.
+/// would find it. Nothing bears one at a position that isn't valid.
 pub fn rests<G: Ground + core.movement.Ladders>(
     mut cells: Cells,
     reach: Reach,
@@ -236,7 +237,8 @@ fn borne_at<G: Ground, L: core.movement.Ladders>(
     walker.borne(mut cells)
 }
 
-/// Whether the box of an actor of `habitus` at `position` overlaps solid ground, or ground that is not held.
+/// Whether the box of an actor of `habitus` at `position` overlaps solid ground, or ground that is not held. At a
+/// position that isn't valid it does.
 pub fn overlaps<G: Ground>(
     mut cells: Cells,
     habitus: core.content.MorkHabitus,
@@ -251,7 +253,7 @@ pub fn overlaps<G: Ground>(
 /// One tick of an actor of `reach`'s kind on faceted ground in whichever movement mode `state` and `input` ask for:
 /// walking, climbing ladders, flying, or flying through blocks. `cells` is scratch; the reach's limit says what is too
 /// steep. An actor of a kind whose tick reaches further than cells may be gathered stays; no kind that `walks_on_facets`
-/// lets through does.
+/// lets through does. One whose position isn't valid stays too, which nothing tells from one that is shut in.
 pub fn step_actor<G: Ground + core.movement.Ladders>(
     mut cells: Cells,
     reach: Reach,
@@ -305,8 +307,8 @@ priv fn motion<G: Ground + core.movement.Ladders>(
     walker.tick(mut cells, aim, state, input).0
 }
 
-/// `step_actor` for a walker that jumps where a jump gets it past what stops its walk, answering the jump out of the
-/// step's own walk.
+/// `step_actor`, also of a position that isn't valid, for a walker that jumps where a jump gets it past what stops its
+/// walk, answering the jump out of the step's own walk.
 pub fn step_jumping_actor<G: Ground + core.movement.Ladders>(
     mut cells: Cells,
     reach: Reach,

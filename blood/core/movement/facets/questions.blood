@@ -4,7 +4,7 @@ namespace core.movement.facets
 
 /// Whether something bears an actor of `reach`'s kind in `state`: what `rests` finds, a ladder that still holds a
 /// climber, and always the air for one that flies in a mode its kind has. What a far mob is asked before it is stepped
-/// in full, beside `overlaps`.
+/// in full, beside `overlaps`. Nothing bears one whose position isn't valid, in any mode.
 pub fn is_borne<G: Ground + core.movement.Ladders>(
     mut cells: Cells,
     reach: Reach,
@@ -22,8 +22,8 @@ pub fn is_borne<G: Ground + core.movement.Ladders>(
 }
 
 /// The mode that an actor of `habitus` in `state`, asking for `asked`, steps in this tick. One in the ground stays in
-/// `FlyThrough` until it is clear, and while `Walk` is asked a climber stays on its ladder and one who lies, or is on
-/// the way down or up, as it is. Any other ask takes effect at once.
+/// `FlyThrough` until it is clear, and one whose position isn't valid is never clear. While `Walk` is asked a climber
+/// stays on its ladder and one who lies, or is on the way down or up, as it is. Any other ask takes effect at once.
 pub fn stepping_mode<G: Ground>(
     mut cells: Cells,
     habitus: core.content.MorkHabitus,

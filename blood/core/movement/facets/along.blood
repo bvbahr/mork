@@ -71,7 +71,8 @@ pub fn Along.new() -> Along { Along { cells: Cells.new(Limit.LEVEL), held: Held 
 /// Lets go of what is held.
 pub fn Along.anew(mut a: Along) { a.held.of = .None }
 
-/// `Replay.step_actor` with a budget of `sweeps`, as `Replay.with_budget` has it, and the sweeps the step made.
+/// `Replay.step_actor` with a budget of `sweeps`, as `Replay.with_budget` has it, and the sweeps the step made. One whose
+/// position isn't valid stays and makes none.
 pub fn Along.step_actor<G: Ground + core.movement.Ladders>(
     mut a: Along,
     sweeps: u32,
@@ -102,7 +103,7 @@ pub fn Replay.with_budget(mut cells: Cells, sweeps: u32) -> Replay {
 }
 
 /// Steps one tick, as the free `step_actor` does, against the replay's budget. `None` once the replay has asked for a
-/// sweep past it.
+/// sweep past it, and never for a position that isn't valid: the actor stays there.
 pub fn Replay.step_actor<G: Ground + core.movement.Ladders>(
     mut r: Replay,
     mut cells: Cells,
