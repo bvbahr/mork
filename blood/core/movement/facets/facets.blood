@@ -29,6 +29,12 @@ pub const CHUNK_CELLS: u64 = core.world.coords.EDGE / CELL_VOXELS
 pub trait Ground {
     /// The chunk's ground, or none where it is not held.
     fn chunk(g: Self, at: core.world.coords.ChunkPos) -> Option<view ChunkGround>
+
+    /// What is known of the world's plants, or none where it has none.
+    fn plant_rules(g: Self) -> Option<view core.world.plants.PlantRules> { .None }
+
+    /// The plants that stand in the chunk column, or none where it is not held. Asked only where there are rules.
+    fn plant_column(g: Self, at: core.world.coords.ColumnPos) -> Option<view core.world.plants.ColumnPlants> { .None }
 }
 
 @derive(Copy, Eq, Show)

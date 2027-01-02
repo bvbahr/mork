@@ -5,18 +5,20 @@
 //!
 //! It lies in a recording as a byte for whether it is ground, and for each chunk, x fastest, then z, then y, a byte for
 //! whether it is held, and if so its depths (125 × i16), how many voxels are marked (u16) and each one's number (u16)
-//! and mark (u8): 1 for nothing, 2 for whole, and 2 more than its code for a shape.
+//! and mark (u8): 1 for nothing, 2 for whole, and 2 more than its code for a shape. Its plants follow (`planted`).
 
 use std::sync::LazyLock;
 
 use super::cells::Cells;
 use super::chunk::{ChunkGround, Mark, NODES, NODES_A_SIDE};
+use super::planted::Planted;
 use super::sweep::Limit;
 use super::{Aabb, Axis, BodyBox, CHUNK_CELLS, Ground, METRE, VOXEL};
 use crate::drawn::{self, Rng};
-use crate::world::ChunkPos;
 use crate::world::coords::{EDGE, VOLUME, local_xyz};
+use crate::world::plants::{ColumnPlants, PlantRules};
 use crate::world::shape::SolidShape;
+use crate::world::{ChunkPos, ColumnPos};
 
 /// The chunk whose low corner is a scene's middle: a far one and another along each axis, as no chunk is held where a
 /// gather loses it or mixes its axes.
@@ -26,6 +28,7 @@ pub struct Scene {
     pub ground: bool,
     /// x fastest, then z, then y.
     pub chunks: [Option<ChunkGround>; 8],
+    pub plants: Planted,
 }
 
 impl Ground for Scene {
@@ -33,6 +36,14 @@ impl Ground for Scene {
         let [x, y, z] =
             [at.x - ORIGIN.x, at.y - ORIGIN.y, at.z - ORIGIN.z].map(|c| usize::try_from(c + 1).ok().filter(|&c| c < 2));
         self.chunks[x? + 2 * (z? + 2 * y?)].as_ref()
+    }
+
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        self.plants.rules()
+    }
+
+    fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        self.plants.column(at)
     }
 }
 
@@ -82,7 +93,7 @@ static PATCHES: LazyLock<Vec<Patch>> = LazyLock::new(|| {
 impl Scene {
     pub fn drawn(r: &mut Rng, kind: usize) -> Self {
         let ground = kind < 2;
-        Self { ground, chunks: if ground { Self::cut(r, kind) } else { Self::noise(r, kind) } }
+        Self { ground, chunks: if ground { Self::cut(r, kind) } else { Self::noise(r, kind) }, plants: Planted::none() }
     }
 
     fn cut(r: &mut Rng, kind: usize) -> [Option<ChunkGround>; 8] {
@@ -136,6 +147,7 @@ impl Scene {
         for chunk in &self.chunks {
             write_chunk(chunk.as_ref(), out);
         }
+        self.plants.write(out);
     }
 
     /// A body of one of the base set's kinds where it comes to rest within a few metres of the scene's middle, of some

@@ -1,0 +1,75 @@
+/// The trees and loose rocks that stand on the ground: which of them a chunk column has, and the body each is to who
+/// walks there. All of it is in whole numbers (D-276Z5EFVMZJ73CIW) and allocates nothing (D-PSG42SGCEEZ762OS).
+///
+/// What a kind looks like, how much it takes to fell it and which countries it grows in come with the content, and with
+/// them the placing and the clearing.
+namespace core.world.plants
+
+/// The most kinds that content may have.
+pub const MAX_PLANT_KINDS: u64 = 16
+/// The plant cells of a chunk column, two each way and 4 m wide, numbered with x fastest. `4` stands for this as an
+/// array's length.
+pub const CELLS_PER_COLUMN: u64 = 4
+
+/// The movement's units in the 256th of a voxel.
+priv const UNITS_PER_Q: i64 = core.movement.facets.VOXEL.to_i64() / 256
+
+/// One kind of tree or rock.
+@derive(Copy, Eq, Show)
+pub struct PlantKind { pub radius_mm: i32, pub height_mm: i32, pub tree: bool }
+
+/// The radius of its body in the movement's units.
+pub fn PlantKind.radius_units(k: PlantKind) -> i32 { units(k.radius_mm) }
+
+/// The height of its body above the ground spot, in the movement's units.
+pub fn PlantKind.height_units(k: PlantKind) -> i32 { units(k.height_mm) }
+
+/// Whether a body may stand on its top: on a rock's, and not on a tree's.
+pub fn PlantKind.flat_top(k: PlantKind) -> bool { !k.tree }
+
+priv fn units(mm: i32) -> i32 { ((mm.to_i64() * core.movement.facets.METRE.to_i64() + 500) / 1000).to_i32() }
+
+/// What content says of the plants.
+pub struct PlantRules { pub kinds: Vec<PlantKind> }
+
+/// Of a plant's own `kind`, which is one of them: any other ends the process.
+pub fn PlantRules.kind(r: PlantRules, kind: u8) -> PlantKind { r.kinds[kind.to_u64()] }
+
+/// Which plant of the world it is: the chunk column that it stands in and its cell there.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct PlantId { pub column: core.world.coords.ColumnPos, pub cell: u8 }
+
+@derive(Copy, Eq, Show)
+pub struct Plant {
+    /// The middle's place in the world along x and z, in 256ths of a voxel.
+    pub at: [i64; 2],
+    /// The natural ground's height there, in 256ths of a voxel.
+    pub height: i64,
+    /// How steep the ground's facet is there, in 1024ths.
+    pub steep: i64,
+    /// Its number among `PlantRules.kinds`.
+    pub kind: u8,
+    /// Whether it was drawn for a large slot, which one in eight is.
+    pub large: bool,
+    /// Its turn and a small change of its size to the eye. Changes no body.
+    pub look: u16,
+}
+
+/// The middle along x and z, in the movement's units from the world's origin.
+pub fn Plant.centre_units(p: Plant) -> [i64; 2] { [p.at[0] * UNITS_PER_Q, p.at[1] * UNITS_PER_Q] }
+
+pub fn Plant.ground_y_units(p: Plant) -> i64 { p.height * UNITS_PER_Q }
+
+/// The bottom of its body, which reaches down past the ground on the low side of a slope.
+pub fn Plant.base_y_units(p: Plant, kind: PlantKind) -> i64 {
+    let skirt = kind.radius_units().to_i64() * p.steep / 1024 + core.movement.facets.VOXEL.to_i64() / 2
+    p.ground_y_units() - skirt
+}
+
+pub fn Plant.top_y_units(p: Plant, kind: PlantKind) -> i64 { p.ground_y_units() + kind.height_units().to_i64() }
+
+/// The plants that stand in one chunk column, by their cells.
+@derive(Copy)
+pub struct ColumnPlants { pub plants: [Option<Plant>; 4] }
+
+pub const ColumnPlants.EMPTY: ColumnPlants = ColumnPlants { plants: [.None, .None, .None, .None] }

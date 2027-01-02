@@ -3,10 +3,10 @@
 namespace core.recorded.steps
 
 /// The words of an answer, as `ANSWER` in `core/examples/stepped/cases.rs` has them.
-priv const WORDS: u64 = 19
+priv const WORDS: u64 = 20
 
 /// What the words are, in their order.
-priv const NAMES: [str; 19] = [
+priv const NAMES: [str; 20] = [
     "ran out, or the answer",
     "chunk x",
     "chunk y",
@@ -26,14 +26,16 @@ priv const NAMES: [str; 19] = [
     "ladder",
     "sweeps",
     "outside",
+    "plant",
 ]
 
-/// A box of chunks, x fastest, then z, then y, with the ladders in it.
+/// A box of chunks, x fastest, then z, then y, with the ladders and the plants in it.
 pub struct World {
     low: [i32; 3],
     size: [i64; 3],
     chunks: Vec<Option<core.movement.facets.ChunkGround>>,
     ladders: Vec<Ladder>,
+    plants: core.recorded.planted.Planted,
 }
 
 @derive(Copy)
@@ -54,6 +56,12 @@ impl core.movement.facets.Ground for World {
         } else {
             .None
         }
+    }
+
+    fn plant_rules(w: Self) -> Option<view core.world.plants.PlantRules> { w.plants.plant_rules() }
+
+    fn plant_column(w: Self, at: core.world.coords.ColumnPos) -> Option<view core.world.plants.ColumnPlants> {
+        w.plants.plant_column(at)
     }
 }
 
@@ -81,7 +89,7 @@ struct Ask {
     sweeps: u32,
     state: core.movement.ActorState,
     input: core.movement.MoveInput,
-    told: [i32; 19],
+    told: [i32; 20],
 }
 
 impl core.recorded.Case for Steps {
@@ -148,9 +156,9 @@ priv fn Ask.answer(
     mut cells: core.movement.facets.Cells,
     reach: core.movement.facets.Reach,
     world: World,
-) -> [i32; 19] {
+) -> [i32; 20] {
     let outside = cells.outside
-    let out: [i32; 19] = [0; 19]
+    let out: [i32; 20] = [0; 20]
     let next: Option<core.movement.ActorState> = match a.kind {
         0 => .Some(core.movement.facets.step_actor(mut cells, reach, a.state, a.input, world)),
         1 => .Some(core.movement.facets.step_jumping_actor(mut cells, reach, a.state, a.input, world)),
@@ -206,13 +214,14 @@ priv fn number_of(mode: core.movement.MorkMovementMode) -> i32 {
 priv fn read_world(mut from: std.bytes.Reader) -> Option<World> {
     let low = [from.i32_le()?, from.i32_le()?, from.i32_le()?]
     let size = [from.u8()?.to_i64(), from.u8()?.to_i64(), from.u8()?.to_i64()]
-    let out = World { low, size, chunks: [], ladders: [] }
-    for _ in 0..size[0] * size[1] * size[2] { out.chunks.push(core.recorded.scene.chunk(mut from)?) }
+    let chunks: Vec<Option<core.movement.facets.ChunkGround>> = []
+    for _ in 0..size[0] * size[1] * size[2] { chunks.push(core.recorded.scene.chunk(mut from)?) }
+    let ladders: Vec<Ladder> = []
     for _ in 0..from.u16_le()? {
         let voxel = [from.i32_le()?, from.i32_le()?, from.i32_le()?]
-        out.ladders.push(Ladder { voxel, facing: core.world.block.Facing.of_turns(from.u8()?)? })
+        ladders.push(Ladder { voxel, facing: core.world.block.Facing.of_turns(from.u8()?)? })
     }
-    .Some(out)
+    .Some(World { low, size, chunks, ladders, plants: core.recorded.planted.Planted.read(mut from)? })
 }
 
 priv fn read_habitus(mut from: std.bytes.Reader) -> Option<core.content.MorkHabitus> {
@@ -293,7 +302,7 @@ priv fn read_ask(mut from: std.bytes.Reader) -> Option<Ask> {
         },
         grabbing: from.bool()?,
     }
-    let told: [i32; 19] = [0; 19]
+    let told: [i32; 20] = [0; 20]
     for i in 0..WORDS { told[i] = from.i32_le()? }
     .Some(Ask { kind, sweeps, state, input, told })
 }

@@ -3,7 +3,11 @@
 namespace core.recorded.scene
 
 /// Two chunks each way about the corner that places are measured from, x fastest, then z, then y.
-pub struct Scene { pub ground: bool, chunks: Vec<Option<core.movement.facets.ChunkGround>> }
+pub struct Scene {
+    pub ground: bool,
+    chunks: Vec<Option<core.movement.facets.ChunkGround>>,
+    plants: core.recorded.planted.Planted,
+}
 
 /// The chunk whose low corner is a scene's middle, as the Rust has it.
 pub const ORIGIN: core.world.coords.ChunkPos = core.world.coords.ChunkPos { x: -40_003, y: 57, z: 1_000_021 }
@@ -17,13 +21,20 @@ impl core.movement.facets.Ground for Scene {
         if x < 0 || x > 1 || y < 0 || y > 1 || z < 0 || z > 1 { return .None }
         if s.chunks[(x + 2 * (z + 2 * y)).to_u64()] is .Some(chunk) { .Some(chunk) } else { .None }
     }
+
+    fn plant_rules(s: Self) -> Option<view core.world.plants.PlantRules> { s.plants.plant_rules() }
+
+    fn plant_column(s: Self, at: core.world.coords.ColumnPos) -> Option<view core.world.plants.ColumnPlants> {
+        s.plants.plant_column(at)
+    }
 }
 
 /// The scene at the head of what `from` still holds.
 pub fn Scene.read(mut from: std.bytes.Reader) -> Option<Scene> {
-    let out = Scene { ground: from.u8()? == 1, chunks: [] }
-    for _ in 0..8 { out.chunks.push(chunk(mut from)?) }
-    .Some(out)
+    let ground = from.u8()? == 1
+    let chunks: Vec<Option<core.movement.facets.ChunkGround>> = []
+    for _ in 0..8 { chunks.push(chunk(mut from)?) }
+    .Some(Scene { ground, chunks, plants: core.recorded.planted.Planted.read(mut from)? })
 }
 
 /// The next chunk, which is none where it is one that is not held.

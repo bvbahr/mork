@@ -17,6 +17,7 @@ mod chunk;
 mod depth;
 pub mod depths;
 pub mod gathers;
+mod planted;
 mod scene;
 #[path = "../../src/movement/facets/shapes.rs"]
 mod shapes;

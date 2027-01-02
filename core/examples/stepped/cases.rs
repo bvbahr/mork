@@ -5,14 +5,16 @@ use std::cell::RefCell;
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::MorkHabitus;
 use mork_core::movement::facets::{
-    Face, Limit, Mark, Reach, Replay, bears, feet_of, position_of, rests, stand, step_actor, step_jumping_actor,
+    Face, Limit, Mark, Reach, Replay, StepResult, bears, feet_of, position_of, rests, stand, step_actor,
+    step_jumping_actor,
 };
 use mork_core::movement::{Action, ActorState, MorkMovementMode, MoveInput};
-use mork_core::world::ChunkPos;
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
+use mork_core::world::{ChunkPos, ColumnPos};
 
 use super::bodies;
 use super::cells::Cells;
+use super::planted::Trunk;
 use super::world::World;
 use super::{Aabb, Axis, BodyBox, METRE, VOXEL};
 use crate::drawn::{Case, Rng, fold};
@@ -27,6 +29,8 @@ pub const STAND: usize = 5;
 /// Nothing drawn: steps recorded where they were made (`super::given`).
 pub const GIVEN: usize = 6;
 pub const STEEP: usize = 7;
+/// Steps of every way there is among plants, and beside them what is asked of a place to stand and of rest.
+pub const PLANTED: usize = 8;
 
 const ASKS: usize = 64;
 /// Ticks that one body is followed for.
@@ -34,8 +38,8 @@ const TICKS: usize = 16;
 const CHUNK: i32 = EDGE as i32 * VOXEL;
 
 /// The words of an answer: 1 where the sweeps ran out and there is none, or for a question what is answered; then the
-/// state, the sweeps made, and the reads past what may be read.
-pub const ANSWER: usize = 19;
+/// state, the sweeps made, the reads past what may be read, and the plant that stopped it (`Planted::word`).
+pub const ANSWER: usize = 20;
 type Answer = [i32; ANSWER];
 
 pub struct Steps<const PIECE: usize> {
@@ -56,7 +60,7 @@ pub(super) struct Ask {
     pub(super) state: ActorState,
     pub(super) input: MoveInput,
     pub(super) answer: Answer,
-    pub(super) tags: u32,
+    pub(super) tags: u64,
 }
 
 /// What is asked: a step, one that jumps where that gets the body on, a replay's with no more than so many sweeps, whether
@@ -69,7 +73,7 @@ const BORNE: u8 = 4;
 const STANDS: u8 = 5;
 
 /// The kinds of steps there are to be enough of, a bit each of `Ask::tags`.
-const TAGS: [&str; 26] = [
+const TAGS: [&str; 36] = [
     "a walk",
     "a jump",
     "a fall",
@@ -96,6 +100,16 @@ const TAGS: [&str; 26] = [
     "a step that reaches the cap",
     "a column with a place to stand",
     "a column with none",
+    "a step stopped by a plant's side",
+    "a step stopped by a plant of another column",
+    "a step by a plant column that isn't held",
+    "a step against a plant on a steep slope",
+    "a step up onto a flat top",
+    "a jump against a plant",
+    "a climb against a plant",
+    "a flight against a plant",
+    "a step lying against a plant",
+    "a step from within a plant",
 ];
 const BORDER: usize = 8;
 const UNHELD: usize = 11;
@@ -106,13 +120,27 @@ const DEAR: usize = 22;
 const CAPPED: usize = 23;
 const STOOD: usize = 24;
 const NOWHERE: usize = 25;
+const STOPPED: usize = 26;
+const BY_ANOTHER: usize = 27;
+const COLD: usize = 28;
+const ON_STEEP: usize = 29;
+const ONTO_TOP: usize = 30;
+const JUMPED: usize = 31;
+const CLIMBED: usize = 32;
+const FLOWN: usize = 33;
+const LAIN: usize = 34;
+const WITHIN: usize = 35;
 
 impl<const PIECE: usize> Case for Steps<PIECE> {
     const SEED: u64 = 0x7374_6570_7300 + PIECE as u64;
     const AT_ONCE: usize = 1;
     const ASKS: usize = ASKS;
-    /// Five thousand of 200,000 steps.
-    const RAREST: usize = if PIECE == STEP { 40 } else { 200 };
+    /// Five thousand of 200,000 steps, and among plants of 2,500,000, as many of which are stopped by one's side.
+    const RAREST: usize = match PIECE {
+        STEP => 40,
+        PLANTED => 500,
+        _ => 200,
+    };
 
     fn drawn(r: &mut Rng, kind: usize) -> Self {
         // A time is taken of the ground alone, so no noise is drawn for what is there for its time.
@@ -126,6 +154,7 @@ impl<const PIECE: usize> Case for Steps<PIECE> {
         let wide = 2 * BodyBox::new(habitus.radius, habitus.height).radius;
         let world = match PIECE {
             STEEP => World::steep(r),
+            PLANTED => World::planted(r, kind, (wide - 1) / VOXEL + 1),
             _ => World::drawn(r, kind, matches!(PIECE, STEP | STAND), (wide - 1) / VOXEL + 1),
         };
         let reach = bodies::reach(&habitus, tick_hz, limit).expect("a kind that walks on facets");
@@ -142,7 +171,7 @@ impl<const PIECE: usize> Case for Steps<PIECE> {
     }
 
     fn write(&self, out: &mut Vec<u8>) {
-        let World { timed, low, size, chunks, ladders, .. } = &self.world;
+        let World { timed, low, size, chunks, ladders, plants, .. } = &self.world;
         out.push((*timed).into());
         out.extend(low.iter().flat_map(|c| c.to_le_bytes()));
         out.extend(size);
@@ -154,6 +183,7 @@ impl<const PIECE: usize> Case for Steps<PIECE> {
             out.extend(voxel.iter().flat_map(|c| c.to_le_bytes()));
             out.push(facing.turns());
         }
+        plants.write(out);
         write_habitus(&self.habitus, out);
         out.extend(self.tick_hz.to_le_bytes());
         out.extend(self.limit.to_le_bytes());
@@ -182,6 +212,7 @@ impl<const PIECE: usize> Case for Steps<PIECE> {
             STEP => &[0, 1, 2, 3, 4, 5, 6, 7, BORDER],
             STAND => &[BORDER, UNHELD, RESTED, NOT_BORNE, STOOD, NOWHERE],
             STEEP => &[0, 1, 2, BORDER, 12, 13, 14, 17, 21],
+            PLANTED => &[STOPPED, BY_ANOTHER, COLD, ON_STEEP, ONTO_TOP, JUMPED, CLIMBED, FLOWN, LAIN],
             _ => &[0, 13, 14],
         };
         of.iter().map(|&tag| (TAGS[tag], self.count(tag))).collect()
@@ -229,7 +260,10 @@ impl<const PIECE: usize> Steps<PIECE> {
                 break;
             }
             let (next, answer) = ask.asked(&mut Cells::new(self.reach.limit()), &self.reach, &self.world);
-            if PIECE == STAND {
+            if PIECE == STAND || (PIECE == PLANTED && r.to(16) == 0) {
+                if PIECE == PLANTED {
+                    self.question(RESTS, 0, state);
+                }
                 self.question(BORNE, 0, state);
                 let [x, z] = [0; 2].map(|_: i32| r.within(-6, 6) as f32 * VOXEL_METRES);
                 let rows = r.one(&[0, 2, 8, 24]) | r.one(&[2, 6, 10, 24, 40]) << 16;
@@ -237,7 +271,7 @@ impl<const PIECE: usize> Steps<PIECE> {
                 if let Some(position) = state.position.moved([x, 0.0, z]) {
                     self.question(STANDS, rows, ActorState { position, ..state });
                 }
-            } else {
+            } else if self.asks.len() < ASKS {
                 ask.answer = answer;
                 ask.tags = self.tags(&ask, next.as_ref());
                 self.asks.push(ask);
@@ -279,6 +313,22 @@ impl<const PIECE: usize> Steps<PIECE> {
             WALK | STEEP => Way { kind: r.one(&[ACTOR, ACTOR, JUMPING]), jumps: r.to(4) == 0, ..way },
             ZOMBIE => Way { kind: JUMPING, input: MoveInput { forward: 127, strafe: 0, ..input }, ..way },
             PLAYER => Way { jumps: r.to(8) == 0, ..way },
+            PLANTED => {
+                let forward = r.one(&[127, 127, 127, 127, 90, 0]);
+                let way = Way { near: Near::Plant, input: MoveInput { forward, ..input }, ..way };
+                if !self.world.ladders.is_empty() && r.to(2) == 0 {
+                    let (forward, strafe) = (r.one(&[127, -127, 0, 0]), r.one(&[0, 127, -127]));
+                    return Way { near: Near::Ladder, input: MoveInput { forward, strafe, ..input }, ..way };
+                }
+                match r.to(16) {
+                    0 if !self.world.gaps.is_empty() => Way { near: Near::Gap, kind: JUMPING, ..way },
+                    1 | 2 => Way { jumps: true, ..way },
+                    5 | 6 if self.habitus.prone.able != 0 => Way { mode: MorkMovementMode::Prone, ..way },
+                    6 => Way { mode: MorkMovementMode::Fly, jumps: r.to(2) == 0, descends: r.to(2) == 0, ..way },
+                    7 => Way { kind: REPLAY, ..way },
+                    _ => Way { kind: r.one(&[ACTOR, JUMPING]), jumps: r.to(8) == 0, ..way },
+                }
+            }
             _ => match r.to(26) {
                 0..5 => Way { kind: r.one(&[ACTOR, JUMPING, REPLAY]), jumps: r.to(3) == 0, ..way },
                 5..12 if !self.world.ladders.is_empty() => Way {
@@ -306,22 +356,7 @@ impl<const PIECE: usize> Steps<PIECE> {
         let mut state =
             ActorState { mode: way.mode, yaw: way.input.yaw, pitch: way.input.pitch, ..ActorState::default() };
         if way.near == Near::Ladder {
-            let (voxel, facing) = self.world.ladders[r.to(self.world.ladders.len() as i32) as usize];
-            let local: [i32; 3] = std::array::from_fn(|i| voxel[i].wrapping_sub(chunk[i].wrapping_mul(EDGE as i32)));
-            let away = facing.opposite().offset();
-            // Against the panel, where a climber is held, or some way off.
-            let climbs = r.to(3) != 0;
-            let off = body.radius - VOXEL / 2 + if climbs { r.one(&[0, 0, 1, 127]) } else { r.within(0, VOXEL) };
-            let feet: [i32; 3] = std::array::from_fn(|i| {
-                let middle = if i == 1 { r.to(VOXEL) } else { VOXEL / 2 + r.within(-VOXEL / 4, VOXEL / 4) };
-                local[i] * VOXEL + if i != 1 && away[i] != 0 { VOXEL / 2 + away[i] * off } else { middle }
-            });
-            state.position = position_of(chunk, feet);
-            state.yaw = facing.yaw().wrapping_add(r.within(-2000, 2000) as u16);
-            state.grounded = !climbs && r.to(2) == 0;
-            if climbs {
-                (state.mode, state.ladder) = (MorkMovementMode::Climb, Some(facing));
-            }
+            self.hold(r, &mut state);
             return state;
         }
         let gap = (way.near == Near::Gap).then(|| self.world.gaps[r.to(self.world.gaps.len() as i32) as usize]);
@@ -329,6 +364,21 @@ impl<const PIECE: usize> Steps<PIECE> {
             // Across the wall, either way.
             let quarter = if axis == 0 { r.one(&[0, 2]) } else { r.one(&[1, 3]) };
             state.yaw = ((quarter << 14) + r.one(&[0, 0, 1, 200, -3000])) as u16;
+        }
+        let mut plants = if way.near == Near::Plant { self.world.plants.trunks(chunk) } else { Vec::new() };
+        // As far from the middle as there is ground that is held all about a body.
+        plants.retain(|plant| {
+            [plant.centre[0], plant.centre[1], plant.ground].iter().all(|c| c.abs() < 6 * i64::from(METRE))
+        });
+        let step = (self.habitus.step_height * METRE as f32) as i64;
+        let low = |plant: &Trunk| plant.flat && plant.top - plant.ground <= step;
+        if r.to(4) == 0 && plants.iter().any(low) {
+            plants.retain(low);
+        }
+        let plant = (!plants.is_empty()).then(|| (plants[r.to(plants.len() as i32) as usize], r.to(8)));
+        if let Some((_, eighth)) = plant {
+            let aside = r.within(-6000, 6000);
+            state.yaw = ((eighth << 13) + r.one(&[0, 0, 0, 1, aside])) as u16;
         }
         let mut cells = Cells::new(Limit::LEVEL);
         let drop = r.one(&[4, 4, 7]) * METRE;
@@ -345,15 +395,18 @@ impl<const PIECE: usize> Steps<PIECE> {
                 let ahead = matches!((state.yaw.wrapping_add(1 << 13)) >> 14, 0 | 1);
                 feet[2 - axis] = voxel[2 - axis] * VOXEL + if ahead { -before } else { VOXEL + before };
             }
+            if let Some((plant, eighth)) = plant {
+                feet = by(r, &plant, eighth, body.radius);
+            }
             let at = body.at(feet);
             let bounds = Aabb { low: at.moved(Axis::Y, -drop).low, ..at };
             state.position = position_of(chunk, feet);
             if cells.gather(&self.world, ChunkPos::new(chunk[0], chunk[1], chunk[2]), &bounds).is_err()
-                || (cells.overlaps(&at) && r.to(16) != 0)
+                || (cells.overlaps_actor(&at, body.radius) && r.to(16) != 0)
             {
                 continue;
             }
-            let down = cells.sweep(&at, Axis::Y, -drop);
+            let down = cells.sweep_actor(&at, body.radius, Axis::Y, -drop);
             let over = match PIECE {
                 FALL => r.one(&[0, 1, 2, METRE / 64, METRE / 8, METRE, 4 * METRE]),
                 _ => r.one(&[0, 0, 0, 0, 0, 0, 1, METRE / 8, METRE]),
@@ -387,8 +440,38 @@ impl<const PIECE: usize> Steps<PIECE> {
         state
     }
 
+    /// Puts a body that is yet nowhere at a ladder.
+    fn hold(&self, r: &mut Rng, state: &mut ActorState) {
+        let chunk = self.world.low.map(|c| c + 1);
+        let body = BodyBox::new(self.habitus.radius, self.habitus.height);
+        let (voxel, facing) = self.world.ladders[r.to(self.world.ladders.len() as i32) as usize];
+        let local: [i32; 3] = std::array::from_fn(|i| voxel[i].wrapping_sub(chunk[i].wrapping_mul(EDGE as i32)));
+        let away = facing.opposite().offset();
+        // Against the panel, where a climber is held, or some way off.
+        let climbs = r.to(3) != 0;
+        let off = body.radius - VOXEL / 2 + if climbs { r.one(&[0, 0, 1, 127]) } else { r.within(0, VOXEL) };
+        // Among plants so far to a side that it may be pulled against one.
+        let aside = if PIECE == PLANTED { VOXEL } else { VOXEL / 4 };
+        let plants = self.world.plants.trunks(chunk);
+        for _ in 0..8 {
+            let feet = std::array::from_fn(|i| {
+                let middle = if i == 1 { r.to(VOXEL) } else { VOXEL / 2 + r.within(-aside, aside) };
+                local[i] * VOXEL + if i != 1 && away[i] != 0 { VOXEL / 2 + away[i] * off } else { middle }
+            });
+            state.position = position_of(chunk, feet);
+            if !plants.iter().any(|plant| plant.holds(&body.at(feet))) {
+                break;
+            }
+        }
+        state.yaw = facing.yaw().wrapping_add(r.within(-2000, 2000) as u16);
+        state.grounded = !climbs && r.to(2) == 0;
+        if climbs {
+            (state.mode, state.ladder) = (MorkMovementMode::Climb, Some(facing));
+        }
+    }
+
     /// What kinds of steps this one is.
-    pub(super) fn tags(&self, ask: &Ask, next: Option<&ActorState>) -> u32 {
+    pub(super) fn tags(&self, ask: &Ask, next: Option<&ActorState>) -> u64 {
         let mut tags = [false; TAGS.len()];
         let (state, answer) = (&ask.state, &ask.answer);
         let body = BodyBox::new(self.habitus.radius, self.habitus.height).at(feet_of(&state.position));
@@ -456,12 +539,60 @@ impl<const PIECE: usize> Steps<PIECE> {
                     .any(|vz| self.world.mark([vx, voxel(y - 1, 1), vz]) == Some(Mark::Nothing))
             });
         }
+        let before = self.world.plants.trunks(state.position.chunk);
+        if !before.is_empty() {
+            let plants = self.world.plants.trunks(next.position.chunk);
+            let end = BodyBox::new(self.habitus.radius, self.habitus.height).at(feet_of(&next.position));
+            let against: Vec<&Trunk> = plants.iter().filter(|plant| plant.touches(&end)).collect();
+            let own = ColumnPos::new(state.position.chunk[0], state.position.chunk[2]);
+            tags[STOPPED] = answer[19] != 0;
+            tags[BY_ANOTHER] = tags[STOPPED] && !against.is_empty() && against.iter().all(|plant| plant.column != own);
+            tags[COLD] = xs.clone().any(|x| {
+                zs.clone().any(|z| {
+                    let column = ColumnPos::new(x, z);
+                    column.in_chunk_world() && self.world.plants.column(column).is_none()
+                })
+            });
+            // Over 50 degrees.
+            tags[ON_STEEP] = against.iter().any(|plant| plant.steep >= 1_220);
+            tags[ONTO_TOP] = walks && dy > 0 && next.grounded && plants.iter().any(|plant| plant.bears(&end));
+            tags[JUMPED] = on_foot && !next.grounded && !against.is_empty();
+            tags[CLIMBED] = tags[3] && plants.iter().any(|plant| plant.is_by(&end));
+            tags[FLOWN] = tags[9] && !against.is_empty();
+            tags[LAIN] = tags[4] && !against.is_empty();
+            tags[WITHIN] = before.iter().any(|plant| plant.holds(&body));
+        }
         bits(&tags)
     }
 }
 
-fn bits(tags: &[bool]) -> u32 {
-    tags.iter().enumerate().map(|(n, &is)| u32::from(is) << n).sum()
+/// The feet of a body of `radius` near `plant`, before it where it goes to an `eighth` of the round, or now and then over
+/// a flat one's top or in it.
+fn by(r: &mut Rng, plant: &Trunk, eighth: i32, radius: i32) -> [i32; 3] {
+    let [x, z] = plant.centre.map(|c| c as i32);
+    let (ground, sum) = (plant.ground as i32, radius + plant.radius as i32);
+    if r.to(if plant.flat { 6 } else { 64 }) == 0 {
+        let [x, z] = [x, z].map(|c| c + r.within(-sum, sum));
+        return [x, (plant.top as i32).min(7 * METRE) + r.within(0, METRE), z];
+    }
+    let gap = r.one(&[0, 0, 1, 127, VOXEL / 8, VOXEL / 2, METRE]);
+    let aside = r.within(-sum, sum);
+    let aside = r.one(&[0, aside]);
+    // The way there in 2^16ths, an eighth between two axes rounded up so that the two don't touch.
+    let along = |eighth: i32| match eighth % 8 {
+        0 | 4 => 0,
+        1 | 3 => 46_341,
+        2 => 65_536,
+        6 => -65_536,
+        _ => -46_341,
+    };
+    let (to, across) = ([along(eighth), along(eighth + 2)], [along(eighth + 2), -along(eighth)]);
+    let off = |i: usize| (i64::from(to[i]) * i64::from(sum + gap) + i64::from(across[i]) * i64::from(aside)) >> 16;
+    [x - off(0) as i32, ground + r.within(0, 2 * METRE), z - off(1) as i32]
+}
+
+fn bits(tags: &[bool]) -> u64 {
+    tags.iter().enumerate().map(|(n, &is)| u64::from(is) << n).sum()
 }
 
 /// What a body begins near.
@@ -470,6 +601,7 @@ enum Near {
     Built,
     Ladder,
     Gap,
+    Plant,
 }
 
 /// What a body sets out to do.
@@ -502,9 +634,14 @@ impl Ask {
     pub(super) fn asked(&self, cells: &mut Cells, reach: &Reach, world: &World) -> (Option<ActorState>, Answer) {
         let Self { kind, sweeps, state, input, .. } = self;
         let outside = cells.outside();
+        let mut plant = None;
+        let mut told = |of: StepResult| {
+            plant = of.blocked_plant;
+            of.state
+        };
         let next = match *kind {
-            ACTOR => Some(step_actor(cells, reach, state, *input, world).state),
-            JUMPING => Some(step_jumping_actor(cells, reach, state, *input, world).state),
+            ACTOR => Some(told(step_actor(cells, reach, state, *input, world))),
+            JUMPING => Some(told(step_jumping_actor(cells, reach, state, *input, world))),
             REPLAY => Replay::with_budget(cells, *sweeps).step_actor(reach, state, *input, world),
             STANDS => {
                 let [x, y, z] = state.position.voxel();
@@ -534,6 +671,7 @@ impl Ask {
                 (next.grab_pending.into(), next.ladder.map_or(0, |facing| 1 + i32::from(facing.turns())));
         }
         (answer[17], answer[18]) = (cells.sweeps() as i32, (cells.outside() - outside) as i32);
+        answer[19] = world.plants.word(plant);
         (next, answer)
     }
 

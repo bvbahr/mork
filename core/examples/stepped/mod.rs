@@ -4,8 +4,8 @@
 //!
 //! A case lies in a recording as its world, its kind and its steps.
 //! - The world: a byte for whether it is timed, the first chunk of its box (3 × i32) and the chunks along each axis
-//!   (3 × u8), the chunks as a scene has them (`faceted/scene.rs`), and its ladders' count (u16) and each one's world
-//!   voxel (3 × i32) and facing in quarter turns (u8).
+//!   (3 × u8), the chunks as a scene has them (`faceted/scene.rs`), its ladders' count (u16) and each one's world voxel
+//!   (3 × i32) and facing in quarter turns (u8), and its plants (`faceted/planted.rs`).
 //! - The kind: its habitus, field by field (f32, and u8 for `able`), its tick rate (u32) and the limit's squared tangent
 //!   (u32).
 //! - The steps, their count (u16) first. Each is what is asked (u8, `Ask::kind`), the sweeps that it may make (u32), the
@@ -23,6 +23,8 @@
 mod bodies;
 pub mod cases;
 mod given;
+#[path = "../faceted/planted.rs"]
+mod planted;
 pub mod rays;
 #[path = "../faceted/scene.rs"]
 mod scene;
