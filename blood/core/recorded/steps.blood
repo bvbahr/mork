@@ -1,0 +1,292 @@
+/// Steps of bodies as `core/examples/stepped/mod.rs` writes them, which says how they lie. Each is asked from the state
+/// that the Rust began it with, so that one that differs is told by itself and not by what it leads to.
+namespace core.recorded.steps
+
+/// The words of an answer, as `ANSWER` in `core/examples/stepped/cases.rs` has them.
+priv const WORDS: u64 = 19
+
+/// What the words are, in their order.
+priv const NAMES: [str; 19] = [
+    "ran out, or the answer",
+    "chunk x",
+    "chunk y",
+    "chunk z",
+    "offset x",
+    "offset y",
+    "offset z",
+    "velocity x",
+    "velocity y",
+    "velocity z",
+    "grounded",
+    "yaw",
+    "pitch",
+    "mode",
+    "changing",
+    "grab pending",
+    "ladder",
+    "sweeps",
+    "outside",
+]
+
+/// A box of chunks, x fastest, then z, then y, with the ladders in it.
+pub struct World {
+    low: [i32; 3],
+    size: [i64; 3],
+    chunks: Vec<Option<core.movement.facets.ChunkGround>>,
+    ladders: Vec<Ladder>,
+}
+
+@derive(Copy)
+struct Ladder { voxel: [i32; 3], facing: core.world.block.Facing }
+
+impl core.movement.facets.Ground for World {
+    fn chunk(w: Self, at: core.world.coords.ChunkPos) -> Option<view core.movement.facets.ChunkGround> {
+        let from = [
+            at.x.to_i64() - w.low[0].to_i64(),
+            at.y.to_i64() - w.low[1].to_i64(),
+            at.z.to_i64() - w.low[2].to_i64(),
+        ]
+        for i in 0u64..3 {
+            if from[i] < 0 || from[i] >= w.size[i] { return .None }
+        }
+        if w.chunks[(from[0] + w.size[0] * (from[2] + w.size[2] * from[1])).to_u64()] is .Some(chunk) {
+            .Some(chunk)
+        } else {
+            .None
+        }
+    }
+}
+
+impl core.movement.Ladders for World {
+    fn ladder(w: Self, voxel: [i32; 3]) -> Option<core.world.block.Facing> {
+        for ladder in w.ladders {
+            if ladder.voxel == voxel { return .Some(ladder.facing) }
+        }
+        .None
+    }
+}
+
+pub struct Steps {
+    timed: bool,
+    world: World,
+    reach: core.movement.facets.Reach,
+    asks: Vec<Ask>,
+    /// Kept from step to step, as whoever steps a body keeps them.
+    cells: core.movement.facets.Cells,
+}
+
+@derive(Copy)
+struct Ask {
+    kind: u8,
+    sweeps: u32,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    told: [i32; 19],
+}
+
+impl core.recorded.Case for Steps {
+    fn read(bytes: [u8]) -> Option<Steps> {
+        let from = std.bytes.Reader.new(bytes)
+        let timed = from.bool()?
+        let world = read_world(mut from)?
+        let habitus = read_habitus(mut from)?
+        let (tick_hz, limit) = (from.u32_le()?, core.movement.facets.Limit.new(from.u32_le()?)?)
+        let reach: Option<core.movement.facets.Reach> = try core.movement.facets.walks_on_facets(
+            "a kind that was recorded",
+            habitus,
+            tick_hz,
+            limit,
+        )
+        let asks: Vec<Ask> = []
+        for _ in 0..from.u16_le()? { asks.push(read_ask(mut from)?) }
+        if !from.is_empty() { return .None }
+        .Some(Steps { timed, world, reach: reach?, asks, cells: core.movement.facets.Cells.new(limit) })
+    }
+
+    fn ground(c: Steps) -> bool { c.timed }
+
+    fn answer(c: Steps) -> u64 {
+        let digest = core.world.hash.OFFSET_BASIS
+        for ask in c.asks {
+            let cells = core.movement.facets.Cells.new(c.reach.limit)
+            for word in ask.answer(mut cells, c.reach, c.world) { digest = core.recorded.fold(digest, word.to_i64()) }
+        }
+        digest
+    }
+
+    fn differs(c: Steps) -> str {
+        for n in 0..c.asks.len() {
+            let cells = core.movement.facets.Cells.new(c.reach.limit)
+            let (ask, answer) = (c.asks[n], c.asks[n].answer(mut cells, c.reach, c.world))
+            if answer == ask.told { continue }
+            let out = ", step $n of kind ${ask.kind} from ${ask.state} with ${ask.input}"
+            for i in 0..WORDS {
+                if answer[i] == ask.told[i] { continue }
+                out.push("; ${NAMES[i]}: ${answer[i]}, in the Rust ${ask.told[i]}")
+            }
+            return out
+        }
+        ""
+    }
+
+    fn at_once() -> u64 { 1 }
+
+    fn timed(mut c: Steps) -> u64 {
+        let sum: u64 = 0
+        for ask in c.asks {
+            let answer = ask.answer(mut c.cells, c.reach, c.world)
+            sum = sum.wrapping_add((answer[4] ^ answer[5] ^ answer[6] ^ answer[17]).to_i64().cast_unsigned())
+        }
+        sum
+    }
+}
+
+priv fn Ask.answer(
+    a: Ask,
+    mut cells: core.movement.facets.Cells,
+    reach: core.movement.facets.Reach,
+    world: World,
+) -> [i32; 19] {
+    let outside = cells.outside
+    let out: [i32; 19] = [0; 19]
+    let next: Option<core.movement.ActorState> = match a.kind {
+        0 => .Some(core.movement.facets.step_actor(mut cells, reach, a.state, a.input, world)),
+        1 => .Some(core.movement.facets.step_jumping_actor(mut cells, reach, a.state, a.input, world)),
+        2 => {
+            let replay = core.movement.facets.Replay.with_budget(mut cells, a.sweeps)
+            let next = replay.step_actor(mut cells, reach, a.state, a.input, world)
+            replay.end(mut cells)
+            next
+        }
+        _ => .None,
+    }
+    if next is .Some(next) {
+        for i in 0u64..3 {
+            out[1 + i] = next.position.chunk[i]
+            out[4 + i] = next.position.offset[i].to_bits().cast_signed()
+            out[7 + i] = next.velocity[i].to_bits().cast_signed()
+        }
+        out[10] = flag(next.grounded)
+        out[11] = next.yaw.to_i32()
+        out[12] = next.pitch.to_i32()
+        out[13] = number_of(next.mode)
+        out[14] = next.changing.to_i32()
+        out[15] = flag(next.grab_pending)
+        out[16] = if next.ladder is .Some(facing) { 1 + facing.turns().to_i32() } else { 0 }
+    } else if a.kind == 3 {
+        out[0] = flag(core.movement.facets.rests(mut cells, reach, a.state.position, world))
+    } else {
+        out[0] = 1
+    }
+    out[17] = cells.sweeps.to_i32()
+    out[18] = (cells.outside - outside).to_i32()
+    out
+}
+
+priv fn flag(is: bool) -> i32 { if is { 1 } else { 0 } }
+
+priv fn number_of(mode: core.movement.MorkMovementMode) -> i32 {
+    let out: i32 = 0
+    for of in core.movement.MorkMovementMode.ALL {
+        if of == mode { return out }
+        out += 1
+    }
+    out
+}
+
+priv fn read_world(mut from: std.bytes.Reader) -> Option<World> {
+    let low = [from.i32_le()?, from.i32_le()?, from.i32_le()?]
+    let size = [from.u8()?.to_i64(), from.u8()?.to_i64(), from.u8()?.to_i64()]
+    let out = World { low, size, chunks: [], ladders: [] }
+    for _ in 0..size[0] * size[1] * size[2] { out.chunks.push(core.recorded.scene.chunk(mut from)?) }
+    for _ in 0..from.u16_le()? {
+        let voxel = [from.i32_le()?, from.i32_le()?, from.i32_le()?]
+        out.ladders.push(Ladder { voxel, facing: core.world.block.Facing.of_turns(from.u8()?)? })
+    }
+    .Some(out)
+}
+
+priv fn read_habitus(mut from: std.bytes.Reader) -> Option<core.content.MorkHabitus> {
+    .Some(core.content.MorkHabitus {
+        walk_speed: float(mut from)?,
+        ground_acceleration: float(mut from)?,
+        air_acceleration: float(mut from)?,
+        gravity: float(mut from)?,
+        jump_speed: float(mut from)?,
+        terminal_speed: float(mut from)?,
+        step_height: float(mut from)?,
+        radius: float(mut from)?,
+        height: float(mut from)?,
+        eye_height: float(mut from)?,
+        reach: float(mut from)?,
+        flight: read_flight(mut from)?,
+        fly_through: read_flight(mut from)?,
+        climbing: core.content.MorkClimbing {
+            able: from.u8()?,
+            speed: float(mut from)?,
+            climb_speed: float(mut from)?,
+            acceleration: float(mut from)?,
+            reach: float(mut from)?,
+        },
+        lying: core.content.MorkLying { able: from.u8()?, eye_height: float(mut from)? },
+        prone: core.content.MorkProne {
+            able: from.u8()?,
+            speed: float(mut from)?,
+            acceleration: float(mut from)?,
+            down_s: float(mut from)?,
+            up_s: float(mut from)?,
+        },
+    })
+}
+
+priv fn read_flight(mut from: std.bytes.Reader) -> Option<core.content.MorkFlight> {
+    .Some(core.content.MorkFlight {
+        able: from.u8()?,
+        speed: float(mut from)?,
+        climb_speed: float(mut from)?,
+        acceleration: float(mut from)?,
+    })
+}
+
+priv fn read_ask(mut from: std.bytes.Reader) -> Option<Ask> {
+    let (kind, sweeps) = (from.u8()?, from.u32_le()?)
+    let state = core.movement.ActorState {
+        position: core.actors.position.MorkPosition {
+            chunk: [from.i32_le()?, from.i32_le()?, from.i32_le()?],
+            offset: [float(mut from)?, float(mut from)?, float(mut from)?],
+        },
+        velocity: [float(mut from)?, float(mut from)?, float(mut from)?],
+        grounded: from.bool()?,
+        yaw: from.u16_le()?,
+        pitch: from.i16_le()?,
+        mode: core.movement.MorkMovementMode.of(from.u8()?.to_u32())?,
+        changing: from.u8()?,
+        grab_pending: from.bool()?,
+        ladder: match from.u8()? {
+            0 => .None,
+            held => .Some(core.world.block.Facing.of_turns(held - 1)?),
+        },
+    }
+    let input = core.movement.MoveInput {
+        forward: from.i8()?,
+        strafe: from.i8()?,
+        yaw: from.u16_le()?,
+        pitch: from.i16_le()?,
+        jump: from.bool()?,
+        descend: from.bool()?,
+        action: match from.u8()? {
+            0 => .Nothing,
+            1 => .Grab,
+            2 => .LetGo,
+            3 => .LieDown,
+            4 => .GetUp,
+            _ => return .None,
+        },
+        grabbing: from.bool()?,
+    }
+    let told: [i32; 19] = [0; 19]
+    for i in 0..WORDS { told[i] = from.i32_le()? }
+    .Some(Ask { kind, sweeps, state, input, told })
+}
+
+priv fn float(mut from: std.bytes.Reader) -> Option<f32> { .Some(std.f32.from_bits(from.u32_le()?)) }

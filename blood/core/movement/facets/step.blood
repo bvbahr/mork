@@ -1,0 +1,312 @@
+/// One tick of a body on faceted ground: what bears it, the two legs of its walk in their parts, a jump and a fall,
+/// ladders, flight and flying through blocks. Every move is a sweep, so the body never overlaps the ground.
+///
+/// Whoever steps a body asks `Reach.step_chunks` of it first, whose `None` says that a chunk's number runs out where the
+/// step would read: the ground is asked for by numbers that trap past their type.
+namespace core.movement.facets
+
+/// The feet of a body at `position`, in units from its chunk's low corner. A position is put on the grid here.
+pub fn feet_of(position: core.actors.position.MorkPosition) -> [i32; 3] {
+    [units(position.offset[0]), units(position.offset[1]), units(position.offset[2])]
+}
+
+/// The position of feet in units from the low corner of `chunk`.
+pub fn position_of(chunk: [i32; 3], feet: [i32; 3]) -> core.actors.position.MorkPosition {
+    let out = core.actors.position.MorkPosition.ORIGIN
+    for i in 0u64..3 {
+        out.chunk[i] = chunk[i].wrapping_add(feet[i] >> CHUNK_BITS)
+        // Within a chunk, so exact in f32.
+        out.offset[i] = (feet[i] & CHUNK - 1).to_f32() / METRE.to_f32()
+    }
+    out
+}
+
+/// What a tick sets out to do: the body where it is, the velocity it takes on and the way that is in whole units.
+@derive(Copy)
+struct Aim { body: Aabb, velocity: [f32; 3], way: [i32; 2], rise: i32 }
+
+fn Aim.of(reach: Reach, state: core.movement.ActorState, input: core.movement.MoveInput) -> Aim {
+    let wanted = core.movement.walking(reach.habitus, reach.dt, state, input)
+    Aim.going(reach, state, reach.hold(wanted, state.grounded, input.jump))
+}
+
+/// Of a body that goes as fast as `velocity` says.
+fn Aim.going(reach: Reach, state: core.movement.ActorState, velocity: [f32; 3]) -> Aim {
+    Aim {
+        body: reach.body.at(feet_of(state.position)),
+        velocity,
+        way: [way_of(velocity[0], reach.dt), way_of(velocity[2], reach.dt)],
+        rise: way_of(velocity[1], reach.dt),
+    }
+}
+
+fn Aim.tick(a: Aim, grounded: bool, apex: i32) -> Tick { Tick { way: a.way, rise: a.rise, grounded, apex } }
+
+fn Aim.walks(a: Aim, state: core.movement.ActorState) -> bool { state.grounded && a.velocity[1] <= 0.0 }
+
+/// The state of an actor whose tick cannot be made.
+fn stays(state: core.movement.ActorState, input: core.movement.MoveInput) -> core.movement.ActorState {
+    core.movement.ActorState { velocity: [0.0; 3], yaw: input.yaw, pitch: input.pitch, ..state }
+}
+
+/// The rise and the two legs of a tick. Says whether the body came off what bears it, and along which axes the walk as
+/// it was asked for was stopped.
+priv fn Walker.advance<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    aim: Aim,
+    walks: bool,
+    mut velocity: [f32; 3],
+) -> (bool, [bool; 2]) {
+    // A body that rises does so first, or the slope it jumps from would stop it going along.
+    if velocity[1] > 0.0 && w.go(mut cells, .Y, aim.rise).met is .Some(_) { velocity[1] = 0.0 }
+    w.legs(mut cells, aim.way, walks, mut velocity)
+}
+
+/// The state the tick that sets out as `aim` ends in, and the axes its walk was stopped along.
+///
+/// Settling sweeps once the tick is over the cap: `<= 68` (`borne`) if it is still borne; `+ 277` (a fall `<= 8` +
+/// `borne` `<= 68` + the start tried again: `borne` `<= 68` + a fall of `PROBE` `<= 65` + `borne` `<= 68`) if it is not
+/// at 30 Hz (a fall of 27,962, over `PROBE`). A grounded tick on bearing ground that comes off skips the leading `borne`
+/// (`<= 277` settling, `<= 383 + 73 + 277 = 733` in all); an airborne fall that crosses the cap already sank, so the
+/// start is not tried again (`<= 383 + 7 + 68 = 458`). Only a tick that began `grounded` over unborne ground can take
+/// both (`<= 383 + 73 + 345 = 801`).
+fn Walker.tick<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    aim: Aim,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+) -> (core.movement.ActorState, [bool; 2]) {
+    let (velocity, walks) = (aim.velocity, aim.walks(state))
+    w.anew_at(aim.body)
+    let stood = w.now
+    let (loose, blocked) = w.advance(mut cells, aim, walks, mut velocity)
+    let walked = velocity
+    let grounded = false
+    if velocity[1] <= 0.0 {
+        grounded = walks && !loose && w.borne(mut cells) || w.settles(mut cells, aim.rise, mut velocity)
+    }
+    // In a corner a leg may still climb a little that the turn or a fall takes back, over and over: a body that is shut in
+    // and got no further the way it walks stays where it stood.
+    if w.now.turning.shut && state.grounded && !cells.reached_cap() && w.got(stood, aim.way) <= 0 {
+        let end = w.now
+        w.now = stood
+        if w.borne(mut cells) {
+            grounded = true
+            velocity = walked
+        } else {
+            w.now = end
+        }
+    }
+    if grounded { velocity[1] = 0.0 }
+    let position = position_of(state.position.chunk, w.feet())
+    let next = core.movement.ActorState {
+        position,
+        velocity,
+        grounded,
+        yaw: input.yaw,
+        pitch: input.pitch,
+        ..state
+    }
+    (next, blocked)
+}
+
+/// Lets a body that nothing is known to bear fall as far as the tick's `rise` takes it down. Says whether it is borne
+/// where that ends; where it is not, its velocity loses what goes into the faces it met.
+priv fn Walker.settles<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    rise: i32,
+    mut velocity: [f32; 3],
+) -> bool {
+    let far = -std.num.min(rise, 0)
+    let start = w.now
+    let fall = w.fall(mut cells, far, false)
+    let borne = w.borne(mut cells)
+    // A fall that reached the question's length, began on ground and got no lower tries the start again and, if not
+    // borne there either, takes the question's own way so the tick ends borne or lower.
+    if !borne && far >= PROBE && fall.touched && fall.sank == 0 {
+        w.now = start
+        borne = w.borne(mut cells)
+        if !borne {
+            fall = w.fall(mut cells, PROBE, true)
+            borne = w.borne(mut cells)
+        }
+    }
+    if !borne { held_off(mut velocity, fall.faces) }
+    borne
+}
+
+/// Takes from the velocity what goes into the faces. It gives no speed upward: a face that leans back would turn a
+/// walk's speed into a throw up it, past the limit of a climb.
+fn held_off(mut velocity: [f32; 3], faces: Faces) {
+    let rising = core.movement.greater(velocity[1], 0.0)
+    for i in 0..faces.count {
+        let n = parts(faces.at(i))
+        let into = dot_f32(velocity, n)
+        if into < 0.0 {
+            let share = into / dot_f32(n, n)
+            velocity = [velocity[0] - n[0] * share, velocity[1] - n[1] * share, velocity[2] - n[2] * share]
+        }
+    }
+    // Held off one, it may go into another again: then only what runs along both is left.
+    for i in 0..faces.count {
+        let n = parts(faces.at(i))
+        if !(dot_f32(velocity, n) < -1e-3 * dot_f32(n, n).sqrt()) { continue }
+        let way: [f32; 3] = [0.0; 3]
+        if faces.way() is .Some(down) {
+            way = [down.toward[0].to_f32(), down.toward[1].to_f32(), down.toward[2].to_f32()]
+        }
+        let square = dot_f32(way, way)
+        let share: f32 = if square > 0.0 { core.movement.greater(dot_f32(velocity, way) / square, 0.0) } else { 0.0 }
+        velocity = [way[0] * share, way[1] * share, way[2] * share]
+        break
+    }
+    velocity[1] = core.movement.lesser(velocity[1], rising)
+}
+
+priv fn parts(n: [i32; 3]) -> [f32; 3] { [n[0].to_f32(), n[1].to_f32(), n[2].to_f32()] }
+
+/// Summed in a fixed order, as the speed's bits show it.
+priv fn dot_f32(a: [f32; 3], b: [f32; 3]) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+
+/// Whether a body at `from` whose walk was stopped along `blocked` gets further along one of those axes from higher up. It
+/// asks from where each layer of voxels above the feet begins, lowest first, and then from the apex of the jump or the
+/// roof under it, as a facet may let a body by only there.
+///
+/// Sweeps: `<= 3 * ((apex + VOXEL - 1) / VOXEL + 1)`, counted in the jump allowance, apart from the step.
+fn Walker.clears<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    from: Aabb,
+    way: [i32; 2],
+    apex: i32,
+    blocked: [bool; 2],
+) -> bool {
+    if !blocked[0] && !blocked[1] { return false }
+    w.now = Place.start(from)
+    let top = from.low[1] + apex
+    let next = ((from.low[1] >> VOXEL_BITS) + 1) * VOXEL
+    loop {
+        let want = std.num.min(next, top) - w.now.body.low[1]
+        let up = w.go(mut cells, .Y, want).moved
+        if up == 0 { return false }
+        let lifted = w.now
+        let x = w.go(mut cells, .X, way[0]).moved == way[0]
+        let z = w.go(mut cells, .Z, way[1]).moved == way[1]
+        if blocked[0] && x || blocked[1] && z { return true }
+        if up < want || next >= top { return false }
+        w.now = lifted
+        next += VOXEL
+    }
+}
+
+/// Whether a jump is a thing to ask about: on the ground, of a kind that has one and can steer it, on the way somewhere.
+priv fn may_jump(reach: Reach, state: core.movement.ActorState, input: core.movement.MoveInput) -> bool {
+    state.grounded && state.mode == .Walk && reach.habitus.jump_speed > 0.0 && reach.habitus.air_acceleration > 0.0
+        && (input.forward != 0 || input.strafe != 0)
+}
+
+/// Whether something bears an actor of `reach`'s kind at `position`, a solid that does or a ladder run's top, as the step
+/// would find it.
+pub fn rests<G: Ground + core.movement.Ladders>(
+    mut cells: Cells,
+    reach: Reach,
+    position: core.actors.position.MorkPosition,
+    ground: G,
+) -> bool {
+    cells.sweeps = 0
+    let body = reach.body.at(feet_of(position))
+    if !cells.gather_within(ground, position.chunk, looked(body)) { return false }
+    let ladders: view G = ground
+    let tops = RunTops { origin: chunk_origin(position.chunk), ladders }
+    let walker = Walker.new(body, reach, .Some(tops))
+    walker.borne(mut cells)
+}
+
+/// Whether the box of an actor of `habitus` at `position` overlaps solid ground, or ground that is not held.
+pub fn overlaps<G: Ground>(
+    mut cells: Cells,
+    habitus: core.content.MorkHabitus,
+    position: core.actors.position.MorkPosition,
+    ground: G,
+) -> bool {
+    let body = BodyBox.new(habitus.radius, habitus.height).at(feet_of(position))
+    !cells.gather_within(ground, position.chunk, body) || cells.overlaps(body)
+}
+
+/// One tick of an actor of `reach`'s kind on faceted ground in whichever movement mode `state` and `input` ask for:
+/// walking, climbing ladders, flying, or flying through blocks. `cells` is scratch whose limit, the reach's, says what is
+/// too steep. An actor of a kind whose tick reaches further than cells may be gathered stays; no kind that
+/// `walks_on_facets` lets through does.
+pub fn step_actor<G: Ground + core.movement.Ladders>(
+    mut cells: Cells,
+    reach: Reach,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ground: G,
+) -> core.movement.ActorState {
+    let held = Held.ALONE
+    step_held(mut cells, mut held, reach, state, input, ground)
+}
+
+/// `step_actor`, with its cells got as `held` says.
+fn step_held<G: Ground + core.movement.Ladders>(
+    mut cells: Cells,
+    mut held: Held,
+    reach: Reach,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ground: G,
+) -> core.movement.ActorState {
+    cells.sweeps = 0
+    let (now, asked) = core.movement.prone.stance(reach.habitus, reach.tick_hz, state, input)
+    motion(mut cells, mut held, reach, now, asked, ground)
+}
+
+/// Steps an actor that climbs no ladder.
+priv fn motion<G: Ground + core.movement.Ladders>(
+    mut cells: Cells,
+    mut held: Held,
+    reach: Reach,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ground: G,
+) -> core.movement.ActorState {
+    let aim = Aim.of(reach, state, input)
+    let bounds = reach.bounds(aim.body, aim.tick(state.grounded, 0))
+    if !held.gather(mut cells, ground, state.position.chunk, bounds) { return stays(state, input) }
+    let ladders: view G = ground
+    let tops = RunTops { origin: chunk_origin(state.position.chunk), ladders }
+    let walker = Walker.new(aim.body, reach, .Some(tops))
+    walker.tick(mut cells, aim, state, input).0
+}
+
+/// `step_actor` for a walker that jumps where a jump gets it past what stops its walk, answering the jump out of the
+/// step's own walk.
+pub fn step_jumping_actor<G: Ground + core.movement.Ladders>(
+    mut cells: Cells,
+    reach: Reach,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ground: G,
+) -> core.movement.ActorState {
+    cells.sweeps = 0
+    let held = Held.ALONE
+    let (now, asked) = core.movement.prone.stance(reach.habitus, reach.tick_hz, state, input)
+    if asked.jump || !may_jump(reach, now, asked) { return motion(mut cells, mut held, reach, now, asked, ground) }
+    let aim = Aim.of(reach, now, asked)
+    if aim.way == [0; 2] { return motion(mut cells, mut held, reach, now, asked, ground) }
+    // Room for the jump that may follow: its first tick reads within what the question does.
+    if !cells.gather_within(ground, now.position.chunk, reach.bounds(aim.body, aim.tick(true, reach.apex))) {
+        return stays(now, asked)
+    }
+    let ladders: view G = ground
+    let tops = RunTops { origin: chunk_origin(now.position.chunk), ladders }
+    let walker = Walker.new(aim.body, reach, .Some(tops))
+    let (afoot, blocked) = walker.tick(mut cells, aim, now, asked)
+    if !walker.clears(mut cells, aim.body, aim.way, reach.apex, blocked) { return afoot }
+    let jumps = core.movement.MoveInput { jump: true, ..asked }
+    walker.tick(mut cells, Aim.of(reach, now, jumps), now, jumps).0
+}

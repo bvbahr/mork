@@ -1,0 +1,404 @@
+/// Walks over grounds made by hand: what bears a body, how it climbs and follows, and where it gets on. Depths are kept
+/// at corners every four voxels, so a surface that is straight between such lines is met exactly.
+namespace core.movement.facets
+
+/// The rates that the questions which ask no tick are held to.
+priv const RATES: [u32; 5] = [10, 30, 60, 120, 1000]
+
+/// Ground whose corners stand at heights of their own, up to 10 voxels apart, as the Rust's tests draw them by `salt`.
+priv fn rough(salt: u64) -> Store { under { x, z => 8.0 + drawn_by(salt, x, z, 80) } }
+
+/// The height that the column of corners at a place draws, in so many eighths, as the Rust's tests draw it.
+fn drawn_by(salt: u64, x: f64, z: f64, eighths: i32) -> f64 {
+    let column = x.to_i64().cast_unsigned() << 32 ^ z.to_i64().cast_unsigned() & 0xffff_ffff
+    let own = Rng { state: (salt ^ column) | 1 }
+    own.next()
+    own.to(eighths).to_f64() / 8.0
+}
+
+/// Holds a walk to both bounds of the limit: the height gained over the whole of it, whatever gained it, and no stretch
+/// of it by more than an eighth of a metre over the limit.
+fn holds_the_limit(states: Vec<core.movement.ActorState>, said: str) needs { std.test.Asserts } {
+    let slope = tan(50.0)
+    let (gained, way, over): (f64, f64, f64) = (0.0, 0.0, 0.0)
+    for tick in 1..states.len() {
+        let by = states[tick - 1].position.to(states[tick].position)
+        let (up, along) = (by[1].to_f64(), by[0].abs().to_f64() + by[2].abs().to_f64())
+        gained += std.num.max(up, 0.0)
+        way += along
+        over = std.num.max(over + up - slope * along, 0.0)
+        std.test.assert_msg(over <= 0.125, "$said is $over m over the limit by tick $tick")
+    }
+    // A unit for each part that may have risen, as both its ends are rounded.
+    let slack = (states.len() * 2 * 64).to_f64() / METRE.to_f64()
+    std.test.assert_msg(gained <= slope * way + slack, "$said gained $gained m over a way of $way")
+}
+
+test "a walk down a slope is on the ground in every tick" {
+    // At 40 degrees, on the diagonal, and then with a wall along x that stops the other leg.
+    for walled in [false, true] {
+        let ground = under { x, _z => 24.0 - x * tan(40.0) }
+        if walled { ground.build([-4, -16, 20], [40, 40, 21]) }
+        let world = World.new(ground, the_player(), 30)
+        let start = world.lie([2.0, 12.0, 8.0])
+        let now = start
+        for _ in 0..30 {
+            now = world.step(now, forward(EAST / 2))
+            assert now.grounded
+        }
+        assert metres(now)[0] > 4.0 && metres(now)[1] < metres(start)[1] - 2.0
+        assert !walled || metres(now)[2] < 10.0 - the_player().radius + 1e-3
+    }
+}
+
+test "a narrow passage is walked as fast as open ground" {
+    let habitus = the_player()
+    // A floor of 45 degrees, and a roof that leaves 2 cm over a box that reaches down the slope by its width.
+    let gap = (2.0 * habitus.radius + habitus.height + 0.02).to_f64() * 2.0
+    for (yaw, from) in [(EAST, 6.0f32), (WEST, 12.0)] {
+        let gone: [f32; 2] = [0.0; 2]
+        for n in 0u64..2 {
+            let ground = if n == 0 {
+                // The depth along the height over the floor, straight between the corners it is kept at.
+                ground_of([-2; 3], [4; 3]) { p =>
+                    let over = p[1] - p[0]
+                    if over <= 0.0 {
+                        -over
+                    } else if over <= 4.0 {
+                        (4.0 - gap) * over / 4.0
+                    } else {
+                        over - gap
+                    }
+                }
+            } else {
+                under { x, _z => x }
+            }
+            let world = World.new(ground, habitus, 30)
+            // Just over where the uphill side of the box rests.
+            let start = world.lie([from, from + habitus.radius + 0.005, 4.0])
+            gone[n] = (metres(world.after(start, forward(yaw), 30))[0] - from).abs()
+        }
+        assert gone[0] >= 0.9 * gone[1] && gone[1] > 3.0
+    }
+}
+
+test "a slope of 49 degrees bears at every rate, and one of 51 never" {
+    let habitus = core.content.MorkHabitus { air_acceleration: 0.0, ..the_player() }
+    for (degrees, holds) in [(49.0f64, true), (51.0, false)] {
+        let world = World.new(under { x, _z => 8.0 + x * tan(degrees) }, habitus, 30)
+        let start = world.lie([6.0, 14.0, 4.0])
+        for tick_hz in RATES {
+            world.holds(habitus, tick_hz)
+            assert world.bears(start) == holds
+            let end = start
+            for _ in 0..tick_hz / 2 {
+                end = world.step(end, core.movement.MoveInput.NEUTRAL)
+                assert end.grounded == holds
+            }
+            if holds {
+                assert metres(end) == metres(start)
+                continue
+            }
+            // A slide that nothing brakes, give or take a tick's fall at the speed it has.
+            let sine = (degrees * std.f64.PI / 180.0).sin().to_f32()
+            let down = habitus.gravity * sine * sine
+            let (fell, tick) = (down * 0.5 * 0.5 / 2.0, down * 0.5 / tick_hz.to_f32())
+            let sunk = metres(start)[1] - metres(end)[1]
+            std.test.assert_msg((sunk - fell).abs() <= fell / 100.0 + tick, "$tick_hz Hz: sunk $sunk, a slide $fell")
+        }
+    }
+}
+
+/// Gullies whose line runs down by so many degrees, and steep ground against a wall that runs down along it.
+test "a body is borne where the way it would slide is no steeper than the limit" {
+    let gullies = [
+        (60.0f64, 0.0f64),
+        (60.0, 5.0),
+        (60.0, 49.0),
+        (60.0, 51.0),
+        (75.0, 0.0),
+        (75.0, 5.0),
+        (75.0, 49.0),
+        (75.0, 51.0),
+        // At a wall.
+        (0.0, 0.0),
+        (0.0, 51.0),
+    ]
+    let habitus = the_player()
+    for (side, line) in gullies {
+        let (walled, holds) = (side == 0.0, line < 50.0)
+        let ground = if walled {
+            under { x, z => 16.0 + x * tan(line) - (z - 12.0) * tan(60.0) }
+        } else {
+            under { x, z => 4.0 + x * tan(line) + (z - 8.0).abs() * tan(side) }
+        }
+        if walled { ground.build([-16, -32, 12], [48, 64, 13]) }
+        let world = World.new(ground, habitus, 30)
+        // From a little over what is under the place.
+        let start = placed([4.0, 2.0, if walled { 5.6 } else { 4.02 }])
+        while !world.clear(start) { start = placed([4.0, metres(start)[1] + 0.25, metres(start)[2]]) }
+        start = placed([4.0, metres(start)[1] + 0.3, metres(start)[2]])
+        for tick_hz in RATES {
+            world.holds(habitus, tick_hz)
+            let said = "a gully of $side degrees down $line at $tick_hz Hz"
+            // Thrown in as well, from higher up, so that a fall of metres is turned again and again in one tick.
+            for down in [10.0f32, 50.0] {
+                let high = placed([4.0, metres(start)[1] + 2.0, metres(start)[2]])
+                let thrown = core.movement.ActorState { velocity: [3.0, -down, 1.0], ..high }
+                world.after(thrown, core.movement.MoveInput.NEUTRAL, tick_hz * 3 / 10)
+            }
+            let states = world.run(start, core.movement.MoveInput.NEUTRAL, tick_hz * 6 / 10)
+            let end = states[states.len() - 1]
+            std.test.assert_eq("$said, borne", world.bears(end), holds)
+            let jumped = world.step(end, JUMPING)
+            if !holds {
+                for state in states { std.test.assert_msg(!state.grounded, "$said: on the ground") }
+                std.test.assert_msg(sank(end, jumped) > 0, "$said: jumped out of a slide")
+                continue
+            }
+            std.test.assert_msg(end.grounded && sank(end, jumped) < 0, "$said: no jump")
+            for n in states.len() * 3 / 4..states.len() {
+                std.test.assert_msg(states[n].position == end.position, "$said: does not come to stand")
+            }
+        }
+    }
+}
+
+test "a gully between steep sides is walked up where its line is within the limit" {
+    for line in [5.0f64, 49.0, 51.0] {
+        let ground = under { x, z => 4.0 + x * tan(line) + (z - 8.0).abs() * tan(60.0) }
+        let world = World.new(ground, the_player(), 30)
+        // On the line's own height, and what the box's width takes of the sides.
+        let now = world.lie([3.0, (2.0 + 3.0 * tan(line) + 1.0).to_f32(), 4.0])
+        for _ in 0..18 {
+            now = world.step(now, forward(EAST))
+            assert now.grounded || line > 50.0
+        }
+        let gone = metres(now)[0] - 3.0
+        assert if line < 50.0 { gone > 2.0 } else { gone < 0.1 }
+    }
+}
+
+test "a body that stands on two things is borne by what its feet meet" {
+    // A ridge with sides too steep under one side of the box; steep ground with a cube in it under one corner; and
+    // level ground beside a steep face.
+    for n in 0..3 {
+        let ground = match n {
+            0 => under { _x, z => 16.0 - (z - 8.0).abs() * tan(60.0) },
+            1 => under { x, _z => 8.0 - (x - 8.0) * tan(60.0) },
+            _ => under { x, _z => 8.0 - std.num.max(x - 8.0, 0.0) * tan(60.0) },
+        }
+        if n == 1 { ground.build([7, 9, 7], [8, 10, 9]) }
+        let world = World.new(ground, the_player(), 30)
+        let start = world.lie(match n {
+            0 => [4.0f32, 9.0, 4.2],
+            1 => [4.2, 6.0, 4.0],
+            _ => [4.2, 5.0, 4.0],
+        })
+        assert world.bears(start)
+        for state in world.run(start, core.movement.MoveInput.NEUTRAL, 15) {
+            assert state.grounded && state.position == start.position
+        }
+    }
+}
+
+test "a slope of 49 degrees is walked up on eight headings, and one of 51 on none" {
+    for degrees in [49.0f64, 51.0] {
+        for heading in 0u16..8 {
+            let yaw = heading * (EAST / 2)
+            let (sin, cos) = core.movement.heading_sin_cos(yaw)
+            let (east, north) = (sin.to_f64(), cos.to_f64())
+            let ground = under { x, z => 8.0 + ((x - 8.0) * east + (z - 8.0) * north) * tan(degrees) }
+            let world = World.new(ground, the_player(), 30)
+            let start = world.lie([4.0, 7.0, 4.0])
+            let states = world.run(start, forward(yaw), 15)
+            let rose = metres(states[14])[1] - metres(start)[1]
+            if degrees > 50.0 {
+                assert rose <= 0.0
+                continue
+            }
+            assert rose > 1.5
+            for state in states { assert state.grounded }
+        }
+    }
+}
+
+/// Off long random runs of the Rust's: the first comes down on slopes that turn it further each time than the last, and
+/// the second off what bears it at speed and against a face that leans back.
+test "a turn takes no more sideways than the fall has left to give, and throws no walk up a face" {
+    let world = World.new(rough(268_303_237_061_422), striding(0.17), 30)
+    let start = world.lie([9.9, 9.0, 7.5])
+    world.after(start, forward(1795), 8)
+    let other = World.new(rough(9_650_409_399_571), striding(1.0), 30)
+    let states: Vec<core.movement.ActorState> = [other.lie([9.2, 9.0, 9.3])]
+    for n in 0..8u64 {
+        states.push(other.step(states[n], forward(23_498)))
+        assert states[n + 1].velocity[1] <= 0.0
+    }
+    holds_the_limit(states, "the fast walk")
+}
+
+test "a walk over steep broken ground climbs no faster than the limit" {
+    let (r, rose) = (Rng { state: 5 }, 0u32)
+    for n in 0..4 {
+        // A cell whose corners stand at 0, 3, 1.5 and 3 m, again and again, and then ground of random heights.
+        let ground = if n == 0 {
+            under { x, z =>
+                let (i, j) = ((x / 4.0).floor().to_i32_sat() & 1, (z / 4.0).floor().to_i32_sat() & 1)
+                8.0 + (if i == 1 { 6.0 } else if j == 1 { 3.0 } else { 0.0 })
+            }
+        } else {
+            rough(r.next())
+        }
+        let world = World.new(ground, the_player(), 30)
+        for leg in [0.17f32, 1.0] {
+            world.holds(striding(leg), 30)
+            for walk in 0..12 {
+                let from = [3.0 + r.to(80).to_f32() / 10.0, 9.0, 3.0 + r.to(80).to_f32() / 10.0]
+                let yaw = r.to(65_536).to_u16()
+                if !world.clear(placed(from)) { continue }
+                let states: Vec<core.movement.ActorState> = [world.lie(from)]
+                for tick in 0..8u64 {
+                    states.push(world.step(states[tick], forward(yaw)))
+                    let (x, z) = (metres(states[tick + 1])[0], metres(states[tick + 1])[2])
+                    if sank(states[tick], states[tick + 1]) < 0 { rose += 1 }
+                    if x < 0.0 || x >= 16.0 || z < 0.0 || z >= 16.0 { break }
+                }
+                holds_the_limit(states, "walk $walk of $leg m on ground $n")
+            }
+        }
+    }
+    assert rose > 50
+}
+
+test "a body pressed on steep ground turned from the axes goes along it" {
+    // Out of a level floor, ground of 60 degrees toward a heading 30 degrees off x, pressed from both sides of it.
+    let (up_x, up_z) = ((30.0 * std.f64.PI / 180.0).cos(), (30.0 * std.f64.PI / 180.0).sin())
+    let ground = under { x, z => 8.0 + ((x - 10.0) * up_x + (z - 10.0) * up_z) * tan(60.0) }
+    ground.build([-8, 7, -8], [24, 8, 24])
+    let world = World.new(ground, the_player(), 30)
+    let start = world.lie([4.0, 6.0, 4.0])
+    for turn in [45.0f64, -45.0, 10.0, -10.0, 20.0, -20.0] {
+        let yaw = ((60.0 + turn) / 360.0 * 65_536.0).to_i32_sat().to_u16()
+        let states = world.run(start, forward(yaw), 30)
+        let (from, to) = (metres(states[14]), metres(states[29]))
+        let along = ((to[2] - from[2]).to_f64() * up_x - (to[0] - from[0]).to_f64() * up_z).abs()
+        // Half a second, of which the walk's share along the face is its sine.
+        std.test.assert_msg(along > 0.9 * 2.5 * (turn * std.f64.PI / 180.0).sin().abs(), "turned $turn: $along m along")
+    }
+}
+
+/// Every four voxels along x the ground rises by turns at 45 and 55 degrees.
+priv fn by_turns(x: f64) -> f64 {
+    let (piece, height) = ((x / 4.0).floor().to_i32_sat(), 0.0f64)
+    for n in 0..std.num.max(piece, 0) { height += 4.0 * tan(if n % 2 == 0 { 45.0 } else { 55.0 }) }
+    height + (x - 4.0 * piece.to_f64()) * tan(if piece & 1 == 0 { 45.0 } else { 55.0 })
+}
+
+test "a walk does not get onto a steep piece that follows an easy one" {
+    let (habitus, foot) = (the_player(), 2.0f32)
+    let world = World.new(under { x, _z => by_turns(x) }, habitus, 30)
+    // At a walk and in legs of a metre from several places, so that a leg lies on both pieces in every share. A part may
+    // end a part's width up the steep one.
+    for n in 0..8 {
+        world.holds(if n % 2 == 0 { habitus } else { striding(1.0) }, 30)
+        let now = world.lie([0.4 + 0.15 * n.to_f32(), 3.5, 4.0])
+        for _ in 0..18 {
+            now = world.step(now, forward(EAST))
+            assert now.grounded && metres(now)[0] + habitus.radius < foot + 0.07
+        }
+    }
+    // Let down onto the steep piece, it slides off it and stands on the easy one under it.
+    world.holds(habitus, 30)
+    let end = world.after(placed([3.0, 6.0, 4.0]), core.movement.MoveInput.NEUTRAL, 60)
+    assert end.grounded && metres(end)[0] + habitus.radius < foot + 0.05
+}
+
+/// Level ground, then from 6 m 2 cm at 60 degrees, less way than a part takes, then a gentle rise.
+test "a steep strip narrower than a part is crossed within the limit" {
+    // The columns of corners up to 12 voxels and from 16 each say their own height, and the one that says it far the
+    // more strongly pushes the strip between them against the other.
+    let (rise, gentle, wide): (f64, f64, f64) = (0.04 * tan(60.0), 0.1, 0.04)
+    let (low, top) = (8.0 - rise, 8.0 + gentle)
+    let steeper = gentle * wide / (rise * (4.0 - wide))
+    let ground = ground_of([-2; 3], [4; 3]) { p =>
+        if p[0] <= 12.0 { 32.0 * steeper * (low - p[1]) } else { 32.0 * (top - p[1]) }
+    }
+    let world = World.new(ground, the_player(), 30)
+    for (x, expected) in [(5.0f32, low), (6.0, low), (6.02, 8.0), (8.0, top), (9.0, top)] {
+        let there = world.lie([x - the_player().radius, 6.0, 4.0])
+        // A depth is held in 256ths of a voxel, and so weak a column loses some millimetres by it.
+        assert (metres(there)[1].to_f64() - expected / 2.0).abs() < 0.005
+    }
+    let states: Vec<core.movement.ActorState> = [world.lie([5.0, 5.0, 4.0])]
+    for n in 0..30u64 { states.push(world.step(states[n], forward(EAST))) }
+    assert states[30].grounded && metres(states[30])[0] > 8.0
+    holds_the_limit(states, "the strip")
+}
+
+test "a walk off an edge is on it until the last corner leaves" {
+    // Cubes to x = 4 m, over level ground at the origin's height.
+    let ground = under { _x, _z => 0.0 }
+    ground.build([0, 3, 4], [8, 4, 12])
+    let (habitus, left) = (the_player(), false)
+    let world = World.new(ground, habitus, 30)
+    let now = world.lie([2.0, 2.5, 4.0])
+    for _ in 0..30 {
+        now = world.step(now, forward(EAST))
+        left = metres(now)[0] - habitus.radius >= 4.0
+        assert now.grounded != left
+        if left { break }
+    }
+    assert left
+    // A leg of a metre off it ends in the air.
+    let near = world.lie([3.8, 2.5, 4.0])
+    world.holds(striding(1.0), 30)
+    let next = world.step(near, forward(EAST))
+    assert !next.grounded && metres(next)[1] > 1.9
+}
+
+test "a gap is passed exactly where the box fits" {
+    // Two walls a voxel apart, and a body two units narrower than that or two wider.
+    let ground = under { _x, _z => 8.0 }
+    for x in [7i32, 9] { ground.build([x, 8, 12], [x + 1, 12, 13]) }
+    let world = World.new(ground, the_player(), 30)
+    for (radius, passes) in [(VOXEL / 2 - 1, true), (VOXEL / 2 + 1, false)] {
+        let habitus = core.content.MorkHabitus { radius: radius.to_f32() / METRE.to_f32(), ..the_player() }
+        world.holds(habitus, 30)
+        assert world.reach.body.radius == radius
+        let start = world.lie([4.25, 4.5, 5.0])
+        assert (metres(world.after(start, forward(0), 15))[2] > 6.6) == passes
+    }
+}
+
+test "a walk at the least speed there may be moves at the fastest tick" {
+    let habitus = core.content.MorkHabitus { walk_speed: least_speed(1000), ..the_player() }
+    let world = World.new(under { _x, _z => 8.0 }, habitus, 1000)
+    let start = world.lie([4.0, 4.5, 4.0])
+    for yaw in [0u16, EAST / 2, EAST, 3 * (EAST / 2), 5_000] {
+        let went = start.position.to(world.after(start, forward(yaw), 50).position)
+        assert went[0].hypot(went[2]) >= 40.0 / METRE.to_f32()
+    }
+}
+
+/// So that no sweep asks again.
+test "a climb that gets nowhere leaves the body resting as it was" {
+    let world = World.new(under { _x, _z => 0.0 }, the_player(), 30)
+    let walker = Walker.new<Store>(world.reach.body.at([METRE; 3]), world.reach, .None)
+    let stood = walker.now.body
+    walker.now.rests = true
+    // Nothing was gathered, so the first sweep meets the end of what is read.
+    let (cells, parts) = (Cells.new(world.reach.limit), 1u32)
+    let climbed = walker.climb(mut cells, .X, PART, .Facet([1024, -256, 0]), mut parts, false)
+    assert climbed.along == 0 && walker.now.rests && walker.now.body == stood
+}
+
+/// No limit is too low to walk into a slope at.
+test "a walk into a slope at the smallest limits does not climb it" {
+    let world = World.new(under { x, _z => std.num.max((x - 8.0) * tan(30.0), 0.0) }, the_player(), 30)
+    for squared_tangent in [0u32, 1, 2] {
+        world.limited(squared_tangent)
+        let end = metres(world.after(stood([3.0, 0.0, 2.0]), forward(EAST), 30))
+        assert end[0] > 3.0 && end[1] < 0.05
+    }
+}

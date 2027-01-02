@@ -1,0 +1,64 @@
+/// Climbing on faceted ground: taking hold of a ladder along a ray against natural facets and cubes, staying held to its
+/// run, moving along it over the facet sweeps, and letting go or stepping off onto what bears the body. Only what blocks
+/// the ray and stops the body comes from the facets, with no skin.
+namespace core.movement.facets
+
+priv const CHUNK_VOXELS: i32 = core.world.coords.EDGE.to_i32()
+
+/// The world voxel coordinates of a chunk's low corner.
+priv fn chunk_origin(chunk: [i32; 3]) -> [i32; 3] {
+    [chunk[0].wrapping_mul(CHUNK_VOXELS), chunk[1].wrapping_mul(CHUNK_VOXELS), chunk[2].wrapping_mul(CHUNK_VOXELS)]
+}
+
+/// A voxel told from a chunk's low corner, told from the world's.
+priv fn in_world(origin: [i32; 3], local: [i32; 3]) -> [i32; 3] {
+    [origin[0].wrapping_add(local[0]), origin[1].wrapping_add(local[1]), origin[2].wrapping_add(local[2])]
+}
+
+/// Whether the voxel `v` (in voxels from the body's chunk) shares volume with the open box `bounds`.
+priv fn voxel_in(v: [i32; 3], bounds: Aabb) -> bool {
+    for i in 0u64..3 {
+        if (v[i] + 1) * VOXEL <= bounds.low[i] || v[i] * VOXEL >= bounds.high[i] { return false }
+    }
+    true
+}
+
+/// Ladder run tops that bear a body coming down onto them in a walker's sweeps.
+struct RunTops<L: core.movement.Ladders> {
+    /// The voxel at the low corner of the chunk that the body's places are told from.
+    origin: [i32; 3],
+    ladders: view L,
+}
+
+priv fn RunTops.is_run_top<L: core.movement.Ladders>(t: RunTops<L>, local: [i32; 3]) -> bool {
+    let world = in_world(t.origin, local)
+    let .Some(facing) = t.ladders.ladder(world) else { return false }
+    t.ladders.ladder([world[0], world[1].wrapping_add(1), world[2]]) != .Some(facing)
+}
+
+/// How far down a sweep of `body` by `by` gets that came down by `moved` to what is solid, where a run's top bears it at
+/// or above that.
+fn RunTops.stop_down<L: core.movement.Ladders>(
+    t: RunTops<L>,
+    mut cells: Cells,
+    body: Aabb,
+    by: i32,
+    moved: i32,
+) -> Option<i32> {
+    let least_top = body.low[1] + std.num.max(moved, by + 1)
+    if least_top > body.low[1] { return .None }
+    let y = (body.low[1] >> VOXEL_BITS) - 1
+    while y >= least_top - 1 >> VOXEL_BITS {
+        for z in body.low[2] >> VOXEL_BITS..=body.high[2] - 1 >> VOXEL_BITS {
+            for x in body.low[0] >> VOXEL_BITS..=body.high[0] - 1 >> VOXEL_BITS {
+                if !voxel_in([x, y, z], cells.within) || !voxel_in([x, y + 1, z], cells.within) {
+                    cells.outside = cells.outside.saturating_add(1)
+                    continue
+                }
+                if t.is_run_top([x, y, z]) { return .Some((y + 1) * VOXEL - body.low[1]) }
+            }
+        }
+        y -= 1
+    }
+    .None
+}

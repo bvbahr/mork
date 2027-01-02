@@ -4,8 +4,6 @@ namespace core.movement.facets
 priv const THROW: i32 = 64 * METRE / 30
 /// An eighth of a cell.
 priv const E: i32 = CELL / 8
-/// A chunk's edge.
-priv const CHUNK: i32 = CELL * CHUNK_CELLS.to_i32()
 
 /// The boxes that the base set's kinds have.
 priv fn bodies() -> [BodyBox; 4] {

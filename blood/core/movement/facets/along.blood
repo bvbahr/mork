@@ -1,0 +1,142 @@
+/// Steps that follow one another: under one budget of sweeps, or out of one gathering. Most steps of a way read the cells
+/// the step before read, and gathering them again costs more than the step's sweeps.
+namespace core.movement.facets
+
+/// How a step gets its cells.
+struct Held {
+    /// Whether steps share what one of them gathered.
+    shares: bool,
+    of: Option<Gathering>,
+}
+
+/// The chunk that places are measured from and the box, of whole cells, that the cells hold.
+@derive(Copy)
+struct Gathering {
+    chunk: [i32; 3],
+    bounds: Aabb,
+    /// Which of the cells' gatherings it was: once they have made another, this one is no longer what they hold.
+    number: u32,
+}
+
+/// Each step gathers for itself.
+const Held.ALONE: Held = Held { shares: false, of: .None }
+
+/// Gathers the cells of `bounds`, and lets nothing past them be read. Says whether there was room for them.
+fn Cells.gather_within<G: Ground>(mut c: Cells, ground: G, chunk: [i32; 3], bounds: Aabb) -> bool {
+    let origin = core.world.coords.ChunkPos.new(chunk[0], chunk[1], chunk[2])
+    let held: Option<Gathered> = try c.gather(ground, origin, bounds)
+    if held is .None { return false }
+    c.confine(bounds)
+    true
+}
+
+/// Makes `cells` hold `bounds` of chunk `chunk`, and lets nothing past them be read. Says whether there was room.
+fn Held.gather<G: Ground>(mut h: Held, mut cells: Cells, ground: G, chunk: [i32; 3], bounds: Aabb) -> bool {
+    if !h.shares { return cells.gather_within(ground, chunk, bounds) }
+    if h.of is .Some(held) && held.chunk == chunk && held.number == cells.gatherings && !bounds.leaves(held.bounds) {
+        cells.confine(bounds)
+        return true
+    }
+    let wide = whole_cells(bounds)
+    // What is not there counts as solid and may come, so it is not held.
+    if cells.gather_within(ground, chunk, wide) && cells.read_every_chunk() {
+        cells.confine(bounds)
+        h.of = .Some(Gathering { chunk, bounds: wide, number: cells.gatherings })
+        return true
+    }
+    h.of = .None
+    cells.gather_within(ground, chunk, bounds)
+}
+
+/// `bounds` rounded out to whole cells: the cells a gathering of `bounds` takes. They end where chunks do, so it takes no
+/// chunk that `bounds` does not.
+priv fn whole_cells(bounds: Aabb) -> Aabb {
+    let out = bounds
+    for i in 0u64..3 {
+        out.low[i] = (bounds.low[i] >> CELL_BITS) * CELL
+        out.high[i] = ((bounds.high[i] - 1 >> CELL_BITS) + 1) * CELL
+    }
+    out
+}
+
+/// Steps that follow one another over the same cells, on ground that stays as it is. A step whose bounds lie in what is
+/// held reads it there, and ends on the same bits as one that gathered for itself.
+///
+/// Nothing ties it to the ground: the caller begins anew before a block is set or broken or a held chunk comes to
+/// differ, as what is held are copies. A chunk that was not there may come meanwhile.
+pub struct Along { priv held: Held }
+
+pub fn Along.new() -> Along { Along { held: Held { shares: true, of: .None } } }
+
+/// `Replay.step_actor` with a budget of `sweeps`, as `Replay.with_budget` has it, and the sweeps the step made.
+pub fn Along.step_actor<G: Ground + core.movement.Ladders>(
+    mut a: Along,
+    mut cells: Cells,
+    sweeps: u32,
+    reach: Reach,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ground: G,
+) -> (Option<core.movement.ActorState>, u32) {
+    let replay = Replay.with_budget(mut cells, sweeps)
+    let next = replay.step_held(mut cells, mut a.held, reach, state, input, ground);
+    (next, replay.end(mut cells))
+}
+
+/// Budgets a whole replay across single steps, while the caller handles build judgements and missing chunks between
+/// ticks. It is over when it is ended, which puts the cells back to steps with no budget, and has to be.
+pub linear struct Replay { priv total: u32 }
+
+/// A replay budgeted to `REPLAY_SWEEPS` sweeps across all ticks stepped through it.
+pub fn Replay.new(mut cells: Cells) -> Replay { Replay.with_budget(mut cells, REPLAY_SWEEPS) }
+
+/// A replay with a budget of `sweeps`, for a caller that counts its own work: the step that asks for one more is thrown
+/// away.
+pub fn Replay.with_budget(mut cells: Cells, sweeps: u32) -> Replay {
+    // The largest count is what marks cells with no replay under way.
+    cells.replay_left = std.num.min(sweeps, std.u32.MAX - 1)
+    cells.replay_exhausted = false
+    Replay { total: 0 }
+}
+
+/// Steps one tick, as the free `step_actor` does, against the replay's budget. `None` once the replay has asked for a
+/// sweep past it.
+pub fn Replay.step_actor<G: Ground + core.movement.Ladders>(
+    mut r: Replay,
+    mut cells: Cells,
+    reach: Reach,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ground: G,
+) -> Option<core.movement.ActorState> {
+    let held = Held.ALONE
+    r.step_held(mut cells, mut held, reach, state, input, ground)
+}
+
+/// `Replay.step_actor`, with the step's cells got as `held` says.
+priv fn Replay.step_held<G: Ground + core.movement.Ladders>(
+    mut r: Replay,
+    mut cells: Cells,
+    mut held: Held,
+    reach: Reach,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ground: G,
+) -> Option<core.movement.ActorState> {
+    if cells.replay_exhausted { return .None }
+    let next = step_held(mut cells, mut held, reach, state, input, ground)
+    r.total = r.total.saturating_add(cells.sweeps)
+    if cells.replay_exhausted { .None } else { .Some(next) }
+}
+
+/// The sweeps made across all ticks stepped through the replay so far.
+pub fn Replay.sweeps(r: Replay) -> u32 { r.total }
+
+/// Ends the replay. The sweeps made across it are what `cells` then tell, and are given back.
+pub fn Replay.end(move r: Replay, mut cells: Cells) -> u32 {
+    let Replay { total } = move r
+    cells.replay_left = std.u32.MAX
+    cells.replay_exhausted = false
+    cells.sweeps = total
+    total
+}

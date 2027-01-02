@@ -1,0 +1,13 @@
+namespace core.movement.facets
+
+test "bodies fall, land and rest as the Rust has them" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_cases<core.recorded.steps.Steps>("fall", 4)?
+    }
+}
+
+test "walks, jumps and landings end where the Rust's do, with as many sweeps" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_cases<core.recorded.steps.Steps>("walk", 4)?
+    }
+}

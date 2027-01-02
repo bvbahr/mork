@@ -1,0 +1,200 @@
+/// A replay under its budget, and steps that share their gathering, which end where steps that gather for themselves do.
+namespace core.movement.facets
+
+/// What came of a replay of so many ticks: its end, if it was not thrown away, the ticks it began and its sweeps.
+struct Replayed { end: Option<core.movement.ActorState>, began: u32, sweeps: u32 }
+
+priv fn World.replays(
+    mut w: World,
+    start: core.movement.ActorState,
+    ticks: u32,
+    input: (u32) -> core.movement.MoveInput,
+) -> Replayed {
+    let replay = Replay.new(mut w.cells)
+    let (now, began) = (Option<core.movement.ActorState>.Some(start), 0u32)
+    while began < ticks && now is .Some(state) {
+        now = replay.step_actor(mut w.cells, w.reach, state, input(began), w.ground)
+        began += 1
+    }
+    let sweeps = replay.end(mut w.cells)
+    assert w.cells.outside == 0 && w.cells.sweeps == sweeps
+    Replayed { end: now, began, sweeps }
+}
+
+/// Before a wall of two blocks on flat ground.
+priv fn before_a_wall() -> (World, core.movement.ActorState) {
+    let ground = under { _x, _z => 0.0 }
+    ground.build([4, 0, 0], [5, 2, 8])
+    let world = World.new(ground, the_player(), 30)
+    let start = world.lie([1.65, 2.0, 2.0])
+    (world, start)
+}
+
+test "a replay is over at its last sweep, and the cells are as before it" {
+    let world = World.new(roofed_gully([-2, -3, -1], [4, 4, 2]), slender(the_player()), 30)
+    let start = stood([0.0, 0.50001, 2.0])
+    let afresh = world.step(start, forward(EAST))
+    let out = world.replays(start, 512) { _n => forward(EAST) }
+    assert out.end is .None && out.sweeps == REPLAY_SWEEPS
+    // A tick there takes up to the cap and what may go over it.
+    std.test.assert_msg(out.began == 13 || out.began == 14, "${out.began} ticks")
+    assert world.step(start, forward(EAST)) == afresh
+    // Once it has run out it makes no more steps.
+    let replay = Replay.with_budget(mut world.cells, 1)
+    let first = replay.step_actor(mut world.cells, world.reach, start, forward(EAST), world.ground)
+    let second = replay.step_actor(mut world.cells, world.reach, start, forward(EAST), world.ground)
+    let sweeps = replay.end(mut world.cells)
+    assert first is .None && second is .None && sweeps == 1
+}
+
+/// To and fro for so many ticks, and then still, where a tick takes few sweeps.
+priv fn to_and_fro(tick: u32, walked: u32) -> core.movement.MoveInput {
+    if tick >= walked { return core.movement.MoveInput.NEUTRAL }
+    forward(if tick / 8 % 2 == 0 { WEST } else { EAST })
+}
+
+test "a replay that ends on its last sweep is kept, and one that asks for another is not" {
+    let (world, start) = before_a_wall()
+    let (now, sweeps, walked) = (start, 0u32, 0u32)
+    while sweeps + 40 < REPLAY_SWEEPS {
+        now = world.step(now, to_and_fro(walked, walked + 1))
+        sweeps += world.cells.sweeps
+        walked += 1
+    }
+    let stands = 0u32
+    while sweeps < REPLAY_SWEEPS {
+        now = world.step(now, core.movement.MoveInput.NEUTRAL)
+        sweeps += world.cells.sweeps
+        stands += 1
+    }
+    assert sweeps == REPLAY_SWEEPS && walked > 500
+    let whole = world.replays(start, walked + stands) { n => to_and_fro(n, walked) }
+    assert whole.end == .Some(now) && whole.sweeps == REPLAY_SWEEPS
+    let over = world.replays(start, walked + stands + 1) { n => to_and_fro(n, walked) }
+    assert over.end is .None && over.sweeps == REPLAY_SWEEPS
+}
+
+/// As many as a client keeps, pressed against a wall.
+test "a replay of 512 ticks at a wall fits its budget" {
+    let (world, start) = before_a_wall()
+    let out = world.replays(start, 512) { _n => forward(EAST) }
+    assert out.end == .Some(world.after(start, forward(EAST), 512))
+    assert world.replays(start, 4_000) { _n => forward(EAST) }.began > 1_000
+}
+
+/// What ways over a ground did that were stepped in both ways at once.
+struct Shared {
+    steps: u32,
+    moved: u32,
+    /// Steps that read what a step before them had gathered.
+    shared: u32,
+    crossed: u32,
+}
+
+/// One step, which comes to the same whether its cells are shared or its own.
+priv fn World.step_both(
+    mut w: World,
+    mut along: Along,
+    mut lent: Cells,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    mut told: Shared,
+) -> core.movement.ActorState {
+    let next = step_actor(mut w.cells, w.reach, state, input, w.ground)
+    let before = lent.gatherings
+    let (shared, sweeps) = along.step_actor(mut lent, std.u32.MAX, w.reach, state, input, w.ground)
+    assert shared == .Some(next) && sweeps == w.cells.sweeps && lent.outside == 0
+    told.steps += 1
+    if next.position != state.position { told.moved += 1 }
+    if lent.gatherings == before { told.shared += 1 }
+    if next.position.chunk != state.position.chunk { told.crossed += 1 }
+    next
+}
+
+/// 15 steps from each of so many clear places between `low` and `high`.
+priv fn World.roams(mut w: World, low: [f32; 3], high: [f32; 3], ways: u32, mut r: Rng) -> Shared {
+    let (lent, out) = (Cells.new(w.reach.limit), Shared { steps: 0, moved: 0, shared: 0, crossed: 0 })
+    let (begun, left) = (0u32, ways * 100)
+    while begun < ways {
+        left -= 1
+        let at = low
+        for i in 0u64..3 { at[i] += (high[i] - low[i]) * r.to(1000).to_f32() / 1000.0 }
+        let now = placed(at)
+        if !w.clear(now) { continue }
+        begun += 1
+        let input = forward(r.to(65_536).to_u16())
+        let along = Along.new()
+        for _ in 0..15 {
+            if r.to(8) == 0 { input.yaw = r.to(65_536).to_u16() }
+            input.jump = r.to(10) == 0
+            now = w.step_both(mut along, mut lent, now, input, mut out)
+        }
+    }
+    out
+}
+
+/// Flat ground with posts and panels standing on it every metre or two.
+priv fn posts() -> Store {
+    let ground = under { _x, _z => 4.0 }
+    for x in -24i32..24 {
+        for z in -24i32..24 {
+            if (x * 3 + z * 5 + 11 * 24) % 11 != 0 { continue }
+            let mark = if (x + z) & 1 == 0 { panel(UP_X) } else { Mark.Shaped(.Post) }
+            ground.fill([x, 4, z], [x + 1, 9, z + 1], .Some(mark))
+        }
+    }
+    ground
+}
+
+test "ways that share their gathering end on the bits of ways that do not" {
+    let r = Rng { state: 0x5eed_a109 }
+    for (n, low, high) in [
+        (0u32, [-12.0f32, 3.5, -12.0], [12.0f32, 5.0, 12.0]),
+        (1, [-5.0, 2.0, -6.0], [5.0, 7.0, 6.0]),
+        (2, [-10.0, 2.0, -10.0], [10.0, 5.0, 10.0]),
+        (3, [2.0, 7.0, 2.0], [20.0, 12.0, 20.0]),
+    ] {
+        let ground = match n {
+            0 => under { x, z => 4.0 + 2.5 * (x / 7.0).sin() * (z / 9.0).cos() },
+            1 => roof(),
+            2 => posts(),
+            _ => rough(0x5eed),
+        }
+        let world = World.new(ground, the_player(), 30)
+        for hz in [30u32, 8] {
+            world.holds(the_player(), hz)
+            let told = world.roams(low, high, 120, mut r)
+            let said = "ground $n at $hz Hz: ${told.shared} of ${told.steps} shared, ${told.moved} moved, ${told.crossed} crossed"
+            std.test.assert_msg(4 * told.shared > told.steps && 8 * told.moved > told.steps && told.crossed > 0, said)
+        }
+    }
+}
+
+/// Flat ground of the chunks from -1 to 1 along z, and along x to 1 or to 0.
+priv fn floor_to(x: i32) -> Store { ground_of([-1; 3], [x + 1, 2, 2]) { p => 4.0 - p[1] } }
+
+/// A way towards a chunk that is not there, which comes while it is walked.
+test "a chunk that comes within a way is read" {
+    let world = World.new(floor_to(0), the_player(), 30)
+    let (along, lent) = (Along.new(), Cells.new(world.reach.limit))
+    let told = Shared { steps: 0, moved: 0, shared: 0, crossed: 0 }
+    // The first step reads short of where the chunk counts as solid, and its whole cells reach it.
+    let now = world.step_both(mut along, mut lent, stood([7.4, 2.0, 2.0]), forward(EAST), mut told)
+    world.ground = floor_to(1)
+    for _ in 0..40 { now = world.step_both(mut along, mut lent, now, forward(EAST), mut told) }
+    assert metres(now)[0] > 9.0
+}
+
+/// The same offsets in the next chunk are another place.
+test "a state in another chunk is not read from what is held" {
+    let ground = floor_to(1)
+    ground.build([19, 4, 0], [20, 8, 16])
+    let world = World.new(ground, the_player(), 30)
+    let (along, lent) = (Along.new(), Cells.new(world.reach.limit))
+    let told = Shared { steps: 0, moved: 0, shared: 0, crossed: 0 }
+    let moving = core.movement.ActorState { velocity: [5.0, 0.0, 0.0], ..stood([1.1, 2.0, 2.0]) }
+    world.step_both(mut along, mut lent, moving, forward(EAST), mut told)
+    moving.position = position([9.1, 2.0, 2.0])
+    let stopped = world.step_both(mut along, mut lent, moving, forward(EAST), mut told)
+    assert (metres(stopped)[0] + the_player().radius - 9.5).abs() < 1e-3
+}

@@ -1,0 +1,318 @@
+/// The two legs of a walk, and where something that stands across them stopped one, what is left of both along it.
+namespace core.movement.facets
+
+/// A walk that got on by one part in this many of its way stays on what bears it for what is left. Turned along a steep
+/// face it would else slide off the slope it climbs beside it; one that got less may, as many a body gets past only so.
+priv const STAYS: i64 = 4
+
+/// What a way of both axes at once was refused for: the axis that was stopped, how far that one got, and by what.
+@derive(Copy)
+priv struct Stopped { i: u64, moved: i32, face: Face }
+
+/// The level axis that is 0 for x and 1 for z, as ways and walls number them.
+priv fn level_axis(i: u64) -> Axis { if i == 0 { .X } else { .Z } }
+
+/// How far the body got from `stood` the way it was to walk, of no particular scale.
+fn Walker.got<L: core.movement.Ladders>(w: Walker<L>, stood: Place, way: [i32; 2]) -> i64 {
+    let (x, z) = (w.now.body.low[0] - stood.body.low[0], w.now.body.low[2] - stood.body.low[2])
+    x.to_i64() * way[0].to_i64() + z.to_i64() * way[1].to_i64()
+}
+
+/// Whether the feet at `low` are higher over where the tick's climbing began than the limit carries over the way made
+/// good. Each part of a walk keeps to the limit for its own way; between two steep faces it could go forth on one line
+/// and back on the other, and rise with both or keep on the way back what it rose on the way forth. Each part may add a
+/// unit by rounding. Not asked of the way of a body that came off.
+fn Walker.too_high<L: core.movement.Ladders>(w: Walker<L>, limit: Limit, low: [i32; 3]) -> bool {
+    let from = w.now.turning.climbs_from
+    let run = (low[0] - from[0]).abs().to_i64() + (low[2] - from[2]).abs().to_i64()
+    ((low[1] - from[1]).to_i64() - PARTS.to_i64()) * 65_536 > run * limit.tangent()
+}
+
+/// The two legs of a walk, and where something that stands across them stopped one, what is left of both along it. On
+/// the ground `velocity` loses what was stopped, but not what was turned: each axis gains speed by itself, so a speed cut
+/// to the line would never gain the walk's share of it. Says whether the body came off what bears it, and along which
+/// axes the two legs were stopped.
+fn Walker.legs<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    way: [i32; 2],
+    walks: bool,
+    mut velocity: [f32; 3],
+) -> (bool, [bool; 2]) {
+    w.now.turning.climbs_from = w.now.body.low
+    let stood = w.now
+    let (loose, turns) = (false, false)
+    let blocked: [bool; 2] = [false; 2]
+    let left: [i32; 2] = [0; 2]
+    // The speed of a walk begun anew, which loses only what the things it goes along take.
+    let fresh = velocity
+    let (held, steep) = (Walls.NONE, Walls.NONE)
+    for i in 0u64..2 {
+        if walks && cells.reached_cap() { break }
+        let met: Option<Face> = .None
+        if walks && !loose {
+            let (still, stop) = w.walk(mut cells, level_axis(i), way[i], mut loose)
+            left[i] = still
+            met = stop
+        } else {
+            let found = w.go(mut cells, level_axis(i), way[i])
+            left[i] = way[i] - found.moved
+            met = found.met
+        }
+        if left[i] == 0 { continue }
+        let .Some(face) = met else {
+            // A leg that ran out of parts has way left that nothing stopped.
+            if !cells.reached_cap() { velocity[2 * i] = 0.0 }
+            continue
+        }
+        blocked[i] = true
+        let wall = across(face, i, way[i])
+        let square_on = wall[0] == 0 || wall[1] == 0
+        held.add(wall)
+        if !(face is .Facet(_)) || !bears(cells.limit, face) {
+            steep.add(wall)
+            if square_on { fresh[2 * i] = 0.0 }
+        }
+        if square_on { velocity[2 * i] = 0.0 } else { turns = true }
+    }
+    if !turns { return (loose, blocked) }
+    if !walks {
+        // Off the ground there is nothing to stay on, and a body keeps the speed it has: that is turned too. It goes no
+        // further along either axis than the longer leg would, which is what the tick has read.
+        w.now.turning.most = std.num.max(way[0].abs(), way[1].abs())
+        let off = true
+        w.turn(mut cells, left, mut held, mut off, mut velocity)
+        w.now.turning.shut = false
+        w.now.turning.most = std.i32.MAX
+        let along: [f32; 2] = [0.0; 2]
+        if held.line(way) is .Some(line) { along = line.held([velocity[0], velocity[2]]) }
+        velocity[0] = along[0]
+        velocity[2] = along[1]
+        return (loose, blocked)
+    }
+    if cells.reached_cap() { return (loose, blocked) }
+    let square = way[0].to_i64() * way[0].to_i64() + way[1].to_i64() * way[1].to_i64()
+    w.now.turning.stays = w.got(stood, way) * STAYS >= square
+    let turned = w.now.body
+    w.turn(mut cells, left, mut held, mut loose, mut velocity)
+    if !w.now.turning.stays && !loose && w.now.body == turned && !cells.reached_cap() {
+        w.one_by_one(mut cells, left, held)
+    }
+    w.now.turning.stays = false
+    if loose && w.got(stood, way) * STAYS < square && steep.count != 0 && !cells.reached_cap() {
+        if w.anew(mut cells, stood, way, steep, mut loose, mut fresh) { velocity = fresh }
+    }
+    (loose, blocked)
+}
+
+/// Walks the whole `way` again from where the tick `stood`, along the `steep` things that stopped it. One axis after the
+/// other took the body off what bears it and got it little further: in the crease of a slope and a steep face, the leg
+/// that leads away from the slope ends over the face alone, where both axes at once follow the crease. Kept if it gets
+/// further than that did, and says whether it was.
+fn Walker.anew<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    stood: Place,
+    way: [i32; 2],
+    steep: Walls,
+    mut loose: bool,
+    mut velocity: [f32; 3],
+) -> bool {
+    let was = w.now
+    let got = w.got(stood, way)
+    w.now = stood
+    let (walls, again) = (steep, false)
+    w.turn(mut cells, way, mut walls, mut again, mut velocity)
+    if w.got(stood, way) > std.num.max(got, 0) {
+        loose = again
+        return true
+    }
+    w.now = was
+    false
+}
+
+/// Goes on with what is `left` of a walk along the `walls` it met, and along each thing more that this meets, until
+/// nothing is left or they shut it in. Each way is the walk's own, turned: turned from the way before it, it could lead
+/// back. The ways are shares of the one that was left, so that together they are no longer than it.
+fn Walker.turn<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    left: [i32; 2],
+    mut walls: Walls,
+    mut loose: bool,
+    mut velocity: [f32; 3],
+) {
+    let rest = left
+    let parts = 2 * PARTS
+    for _ in 0..WAYS {
+        if rest == [0; 2] || cells.reached_cap() { return }
+        let .Some(straight) = walls.line(rest) else {
+            w.now.turning.shut = true
+            return
+        }
+        let from = w.now.turning.climbs_from
+        let gone = [w.now.body.low[0] - from[0], w.now.body.low[2] - from[2]]
+        let line = straight.within(gone, w.now.turning.most)
+        let (over, met) = w.along(mut cells, line, mut parts, mut loose)
+        let turned = false
+        for i in [line.first, 1 - line.first] {
+            let .Some(face) = met[i] else { continue }
+            let wall = across(face, i, line.way[i])
+            if (wall[0] == 0 || wall[1] == 0) && (velocity[2 * i] > 0.0) == (line.way[i] > 0) { velocity[2 * i] = 0.0 }
+            if walls.add(wall) { turned = true }
+        }
+        if !turned { return }
+        let longer: u64 = if line.way[1].abs() > line.way[0].abs() { 1 } else { 0 }
+        let whole = line.way[longer].abs().to_i64()
+        let share = std.num.min(over[longer].abs().to_i64(), whole)
+        for i in 0u64..2 { rest[i] = narrow(rest[i].to_i64() * share / whole) }
+    }
+}
+
+/// Tries the line of each of `walls` by itself, one axis after the other, for a walk that all of them together shut in. A
+/// wall is held as if it had no end, and a facet has one: a body gets by behind its edge, or out from under a roof that
+/// comes down, where the leg that leads away goes first. The first line is kept that takes the body on the way it walks,
+/// and leaves it on what bears it.
+fn Walker.one_by_one<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells, left: [i32; 2], walls: Walls) {
+    let start = w.now
+    for n in 0..walls.count {
+        let .Some(line) = Line.along(left, walls.held[n]) else { continue }
+        if cells.reached_cap() { return }
+        let loose = false
+        for i in [line.first, 1 - line.first] {
+            if !loose { w.walk(mut cells, level_axis(i), line.way[i], mut loose) }
+        }
+        let (x, z) = (w.now.body.low[0] - start.body.low[0], w.now.body.low[2] - start.body.low[2])
+        if !loose && !w.too_high(cells.limit, w.now.body.low) && w.got(start, left) > 0
+            && std.num.max(x.abs(), z.abs()) >= CRAWL {
+            w.now.turning.shut = false
+            return
+        }
+        w.now = start
+    }
+}
+
+/// Walks a level way of both axes at once, in at most `parts`. What is left of it, and what stops it along each axis. One
+/// axis after the other would not do: the leg that leads away from a steep face is followed down it, and the other then
+/// runs into the same face. Off the ground there is nothing to follow, and it does.
+priv fn Walker.along<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    line: Line,
+    mut parts: u32,
+    mut loose: bool,
+) -> ([i32; 2], [Option<Face>; 2]) {
+    let stops: [Option<Face>; 2] = [.None; 2]
+    let left = line.way
+    while left != [0; 2] && parts > 0 && !cells.reached_cap() {
+        if loose {
+            for i in [line.first, 1 - line.first] {
+                if cells.reached_cap() { break }
+                let found = w.go(mut cells, level_axis(i), left[i])
+                left[i] -= found.moved
+                stops[i] = found.met
+            }
+            break
+        }
+        parts -= 1
+        let (made, met) = w.part_along(mut cells, line, left, mut loose)
+        left[0] -= made[0]
+        left[1] -= made[1]
+        let .Some(stopped) = met else {
+            if made == [0; 2] { break }
+            continue
+        }
+        let i = stopped.i
+        if !w.now.stepped && !loose && left[i] != 0 && !cells.reached_cap() {
+            if w.step_up(mut cells, level_axis(i), left[i], .Some(stopped.face)) is .Some(along) {
+                left[i] -= along
+                w.now.stepped = true
+                continue
+            }
+        }
+        stops[i] = .Some(stopped.face)
+        break
+    }
+    (left, stops)
+}
+
+/// Goes the longest part of `left` that a whole part and three shorter tries find. How far it got, and what stopped the
+/// first try of the last length refused.
+priv fn Walker.part_along<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    line: Line,
+    left: [i32; 2],
+    mut loose: bool,
+) -> ([i32; 2], Option<Stopped>) {
+    // As far as a part's rise takes a body on the steepest slope that bears.
+    let short = way_for(cells.limit, PART)
+    let long = left[0].abs() + left[1].abs()
+    let part = if long > short { line.share(left, short, long) } else { left }
+    let stop: Option<Stopped> = .None
+    for _ in 0..4 {
+        if part == [0; 2] || cells.reached_cap() { break }
+        let start = w.now
+        let .Some(stopped) = w.both(mut cells, part, line.first, mut loose) else { return (part, stop) }
+        w.now = start
+        if cells.replay_exhausted { return ([0; 2], .None) }
+        stop = .Some(stopped)
+        let (whole, got) = (part[stopped.i], stopped.moved.abs())
+        let of = if stopped.moved == whole { got / 2 } else { got }
+        if of == 0 { break }
+        part = line.share(part, of, whole.abs())
+    }
+    ([0; 2], stop)
+}
+
+/// Goes `by` along both axes, `first` before the other, with the feet drawn up into the box, as `Walker.climb` does, and
+/// lets them down where it ends. Kept as a climb's part is: if the body fits at its full height all along, is borne where
+/// it ends and has risen no faster than the limit. A body that is not borne there has come off if it is no more than a
+/// hair higher, as a steep face lies over the slope beside it where they meet; one that `stays` may not come off over a
+/// face. Where it is not kept, the body is anywhere, and told is what stopped it.
+///
+/// Sweeps: `<= 73` (`2` along + `1` down + `2` headrooms + `68` `borne`).
+priv fn Walker.both<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    by: [i32; 2],
+    first: u64,
+    mut loose: bool,
+) -> Option<Stopped> {
+    let limit = cells.limit
+    let from = w.now.body
+    let run = by[0].abs() + by[1].abs()
+    let lift = lift_for(limit, run)
+    let raise = std.num.min(lift, (from.high[1] - from.low[1]) * 3 / 4)
+    w.now.body.low[1] += raise
+    w.now.rests = false
+    for i in [first, 1 - first] {
+        let found = w.go_raised(mut cells, level_axis(i), by[i])
+        if found.met is .Some(face) { return .Some(Stopped { i, moved: found.moved, face }) }
+    }
+    // No lower than what the way along could have climbed: past that the body has come off.
+    let down = w.go(mut cells, .Y, -(raise + lift))
+    let here = if down.met is .Some(_) { w.now.body.low[1] } else { from.low[1] }
+    let rose = here - from.low[1]
+    let longer: u64 = if by[1].abs() > by[0].abs() { 1 } else { 0 }
+    let refused = Stopped { i: longer, moved: by[longer], face: down.met ?? .Unread }
+    if too_fast(limit, rose, run) || w.too_high(limit, [from.low[0] + by[0], here, from.low[2] + by[1]]) {
+        return .Some(refused)
+    }
+    let rests = w.now.rests
+    if rose > 0 {
+        let turned = from.moved(level_axis(first), by[first])
+        for (body, i) in [(from, first), (turned, 1 - first)] {
+            let up = w.headroom(mut cells, body, level_axis(i), (0, by[i]), rose)
+            if up.moved < rose { return .Some(Stopped { face: up.met ?? .Unread, ..refused }) }
+        }
+    }
+    w.now.body = from.moved(.X, by[0]).moved(.Z, by[1]).moved(.Y, rose)
+    w.now.rests = rests
+    if down.met is .Some(on) {
+        if bears(limit, on) || w.borne(mut cells) { return .None }
+        if rose > CRAWL || w.now.turning.stays { return .Some(refused) }
+    }
+    loose = true
+    .None
+}

@@ -7,6 +7,13 @@ namespace core.movement.facets
 /// Blood, so `64` stands for this in `Cells`.
 pub const MOST_CELLS: u64 = 64
 
+/// The most sweeps a replay may make across all of its steps, a look counted as one: at the dearest sweep price,
+/// 5,200 sweeps stay within the 3 ms any-frame budget.
+pub const REPLAY_SWEEPS: u32 = 5_200
+
+/// The cap on a tick's sweeps, a look counted as one: the smallest round number ordinary ground does not reach.
+priv const CAP: u32 = 384
+
 priv const CELL_SPAN: i32 = CELL / VOXEL
 priv const CHUNK_SPAN: i32 = CHUNK_CELLS.to_i32()
 /// What a place is shifted by for the number of its voxel, its cell, and a cell for its chunk's: each edge is a power of
@@ -70,11 +77,20 @@ pub struct Cells {
     priv shapes: [[u64; 4]; 64],
     /// What may be read of the ground: past it everything is solid to a sweep, gathered or not.
     priv within: Aabb,
+    /// How often cells were gathered, round and round, so that who means to read a gathering again can tell whether it
+    /// is still the last.
+    priv gatherings: u32,
     /// How many sweeps, overlaps, and cell queries asked past what may be read, ever: a step that does has declared too
     /// short a reach.
     priv outside: u32,
     /// Sweeps and looks made since the last step or question began, a look counted as one.
     priv sweeps: u32,
+    /// Sweeps left in a replay that is under way, and `std.u32.MAX` where none is.
+    priv replay_left: u32,
+    /// Whether the replay asked for a sweep past its budget, and is being thrown away.
+    priv replay_exhausted: bool,
+    /// The cap on a tick's sweeps. Tests lift it to ask what happens without it.
+    priv cap: u32,
 }
 
 /// With nothing gathered. `limit` says which facets a sweep tells of first.
@@ -86,9 +102,37 @@ pub fn Cells.new(limit: Limit) -> Cells {
         held: [Cell.UNREAD; 64],
         shapes: [[0; 4]; 64],
         within: Aabb { low: [0; 3], high: [0; 3] },
+        gatherings: 0,
         outside: 0,
         sweeps: 0,
+        replay_left: std.u32.MAX,
+        replay_exhausted: false,
+        cap: CAP,
     }
+}
+
+/// Takes one sweep from the budget of a replay that is under way. Says whether there was one left, and where there was
+/// none the replay is over, so that no further sweep or look is made.
+@inline(always)
+fn Cells.spend(mut c: Cells) -> bool {
+    if c.replay_left == std.u32.MAX { return true }
+    if c.replay_left == 0 {
+        c.replay_exhausted = true
+        return false
+    }
+    c.replay_left -= 1
+    true
+}
+
+/// Whether the last step reached the cap on its sweeps.
+pub fn Cells.reached_cap(c: Cells) -> bool { c.sweeps >= c.cap }
+
+/// Whether every chunk of what was gathered last was there.
+fn Cells.read_every_chunk(c: Cells) -> bool {
+    for slot in 0..(c.size[0] * c.size[1] * c.size[2]).to_u64() {
+        if c.held[slot].kind == .Unread { return false }
+    }
+    true
 }
 
 /// Lets nothing past `bounds`, which lie within what was gathered, be read until the next gathering.
@@ -111,6 +155,7 @@ pub fn Cells.gather<G: Ground>(
     origin: core.world.coords.ChunkPos,
     bounds: Aabb,
 ) -> Gathered fails { TooLarge } {
+    c.gatherings = c.gatherings.wrapping_add(1)
     c.size = [0; 3]
     c.within = Aabb { low: [0; 3], high: [0; 3] }
     let (low, high) = cells_of(bounds)

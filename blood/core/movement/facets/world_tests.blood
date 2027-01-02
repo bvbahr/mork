@@ -1,0 +1,289 @@
+/// What the tests of a step share: the base set's kinds, and a body stepped over ground laid by hand. Grounds are given
+/// in voxels, and places of bodies in metres.
+namespace core.movement.facets
+
+const EAST: u16 = 16_384
+const WEST: u16 = 49_152
+const SOUTH: u16 = 32_768
+
+/// What rounding a place to f32 metres may hide, in units.
+const ROUNDED: i32 = 4
+
+/// The kinds as the base set has them when this was written. No test follows them.
+fn the_player() -> core.content.MorkHabitus {
+    core.content.MorkHabitus {
+        ground_acceleration: 40.0,
+        air_acceleration: 8.0,
+        gravity: 24.0,
+        step_height: 0.6,
+        eye_height: 1.708,
+        flight: core.content.MorkFlight { able: 1, speed: 10.0, climb_speed: 6.0, acceleration: 30.0 },
+        fly_through: core.content.MorkFlight { able: 1, speed: 20.0, climb_speed: 12.0, acceleration: 60.0 },
+        climbing: core.content.MorkClimbing {
+            able: 1,
+            speed: 1.5,
+            climb_speed: 2.0,
+            acceleration: 20.0,
+            reach: 0.5,
+        },
+        ..core.movement.a_player()
+    }
+}
+
+fn a_zombie() -> core.content.MorkHabitus {
+    core.content.MorkHabitus {
+        walk_speed: 3.0,
+        ground_acceleration: 30.0,
+        air_acceleration: 4.0,
+        gravity: 24.0,
+        jump_speed: 6.0,
+        step_height: 0.6,
+        radius: 0.35,
+        height: 1.48,
+        eye_height: 1.34,
+        reach: 1.5,
+        ..core.movement.a_player()
+    }
+}
+
+fn a_bogling() -> core.content.MorkHabitus {
+    core.content.MorkHabitus { walk_speed: 2.8, height: 1.8, eye_height: 1.6, ..a_zombie() }
+}
+
+fn a_gorehorn() -> core.content.MorkHabitus {
+    core.content.MorkHabitus {
+        walk_speed: 1.4,
+        ground_acceleration: 20.0,
+        air_acceleration: 2.0,
+        jump_speed: 4.0,
+        radius: 0.5,
+        height: 2.2,
+        eye_height: 1.95,
+        reach: 2.0,
+        ..a_zombie()
+    }
+}
+
+/// A player whose walk takes `leg` metres a tick at 30 Hz from the first.
+fn striding(leg: f32) -> core.content.MorkHabitus {
+    core.content.MorkHabitus {
+        walk_speed: leg * 30.0,
+        ground_acceleration: 1e5,
+        air_acceleration: 1e5,
+        ..the_player()
+    }
+}
+
+fn tan(degrees: f64) -> f64 { (degrees * std.f64.PI / 180.0).tan() }
+
+/// The limit of that squared tangent.
+fn limit_of(squared: u32) -> Limit {
+    let .Some(limit) = Limit.new(squared) else { assert false }
+    limit
+}
+
+/// Ground under the surface `height` has over x and z, two chunks and more each way about the origin's.
+fn under(height: (f64, f64) -> f64) -> Store { ground_of([-2; 3], [4; 3]) { p => height(p[0], p[2]) - p[1] } }
+
+/// Marks the voxels from `low` to under `high`, or takes their marks away.
+fn Store.fill(mut s: Store, low: [i32; 3], high: [i32; 3], mark: Option<Mark>) {
+    for x in low[0]..high[0] {
+        for y in low[1]..high[1] {
+            for z in low[2]..high[2] { s.put([x, y, z], mark) }
+        }
+    }
+}
+
+fn Store.build(mut s: Store, low: [i32; 3], high: [i32; 3]) { s.fill(low, high, .Some(.Whole)) }
+
+fn Store.dig(mut s: Store, low: [i32; 3], high: [i32; 3]) { s.fill(low, high, .Some(.Nothing)) }
+
+impl core.movement.Ladders for Store {
+    fn ladder(_s: Self, _voxel: [i32; 3]) -> Option<core.world.block.Facing> { .None }
+}
+
+fn position(metres: [f32; 3]) -> core.actors.position.MorkPosition {
+    let .Some(at) = core.actors.position.MorkPosition.ORIGIN.moved(metres) else { assert false }
+    at
+}
+
+fn metres(state: core.movement.ActorState) -> [f32; 3] { core.actors.position.MorkPosition.ORIGIN.to(state.position) }
+
+/// At rest in the air.
+fn placed(metres: [f32; 3]) -> core.movement.ActorState {
+    core.movement.ActorState { position: position(metres), ..core.movement.ActorState.NEW }
+}
+
+/// At rest on the ground.
+fn stood(metres: [f32; 3]) -> core.movement.ActorState {
+    core.movement.ActorState { grounded: true, ..placed(metres) }
+}
+
+fn forward(yaw: u16) -> core.movement.MoveInput {
+    core.movement.MoveInput { forward: 127, yaw, ..core.movement.MoveInput.NEUTRAL }
+}
+
+const JUMPING: core.movement.MoveInput = core.movement.MoveInput { jump: true, ..core.movement.MoveInput.NEUTRAL }
+
+/// How far the body sank from one state to the next, in units.
+fn sank(from: core.movement.ActorState, to: core.movement.ActorState) -> i32 {
+    (-from.position.to(to.position)[1] * METRE.to_f32()).round().to_i32_sat()
+}
+
+/// The height of a body's feet, in units from the origin.
+fn height(state: core.movement.ActorState) -> i32 {
+    (metres(state)[1].to_f64() * METRE.to_f64()).round().to_i32_sat()
+}
+
+/// A ground, a kind on it, and the cells its steps read.
+struct World { ground: Store, reach: Reach, cells: Cells }
+
+fn World.new(move ground: Store, habitus: core.content.MorkHabitus, tick_hz: u32) -> World {
+    let limit = limit_of(93_080)
+    World { ground, reach: Reach.of(habitus, tick_hz, limit), cells: Cells.new(limit) }
+}
+
+/// The same ground for another kind, or at another rate.
+fn World.holds(mut w: World, habitus: core.content.MorkHabitus, tick_hz: u32) {
+    w.reach = Reach.of(habitus, tick_hz, w.reach.limit)
+}
+
+fn World.limited(mut w: World, squared_tangent: u32) {
+    let limit = limit_of(squared_tangent)
+    w.reach = Reach.of(w.reach.habitus, w.reach.tick_hz, limit)
+    w.cells = Cells.new(limit)
+}
+
+fn World.clear(mut w: World, state: core.movement.ActorState) -> bool {
+    !overlaps(mut w.cells, w.reach.habitus, state.position, w.ground)
+}
+
+/// An actor let down from `from` onto what is under it, as far as 6 m.
+fn World.lie(mut w: World, from: [f32; 3]) -> core.movement.ActorState {
+    let feet: [i32; 3] = [0; 3]
+    for i in 0u64..3 { feet[i] = (from[i].to_f64() * METRE.to_f64()).round().to_i32_sat() }
+    let body = w.reach.body.at(feet)
+    let bounds = body
+    bounds.low[1] -= 6 * METRE
+    assert w.cells.gather_within(w.ground, [0; 3], bounds)
+    assert !w.cells.overlaps(body)
+    let fell = w.cells.sweep(body, .Y, -6 * METRE)
+    assert fell.met.is_some()
+    stood([from[0], from[1] + fell.moved.to_f32() / METRE.to_f32(), from[2]])
+}
+
+/// One tick, after which the box is clear of the ground and nothing was read past the reach. Without footing and without
+/// speed upward it goes along or down.
+fn World.step(
+    mut w: World,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+) -> core.movement.ActorState {
+    let next = step_actor(mut w.cells, w.reach, state, input, w.ground)
+    w.holds_up(state, next)
+    next
+}
+
+priv fn World.holds_up(mut w: World, state: core.movement.ActorState, next: core.movement.ActorState) {
+    assert w.cells.outside == 0
+    assert w.clear(next)
+    assert state.grounded || state.velocity[1] > 0.0 || sank(state, next) >= 0
+}
+
+/// As `World.step`, of a walker that jumps where a jump gets it on.
+fn World.hunt(
+    mut w: World,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+) -> core.movement.ActorState {
+    let next = step_jumping_actor(mut w.cells, w.reach, state, input, w.ground)
+    w.holds_up(state, next)
+    next
+}
+
+/// The states of so many ticks under one input.
+fn World.run(
+    mut w: World,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ticks: u32,
+) -> Vec<core.movement.ActorState> {
+    let (out, now): (Vec<core.movement.ActorState>, core.movement.ActorState) = ([], state)
+    for _ in 0..ticks {
+        now = w.step(now, input)
+        out.push(now)
+    }
+    out
+}
+
+/// The state after so many ticks under one input.
+fn World.after(
+    mut w: World,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ticks: u32,
+) -> core.movement.ActorState {
+    let now = state
+    for _ in 0..ticks { now = w.step(now, input) }
+    now
+}
+
+/// Whether the body is borne where it is.
+fn World.bears(mut w: World, state: core.movement.ActorState) -> bool {
+    let borne = rests(mut w.cells, w.reach, state.position, w.ground)
+    assert w.cells.outside == 0
+    borne
+}
+
+/// The eight ways that ground laid by hand is turned and mirrored: a turn to each side, and from four on mirrored in x
+/// after. A choice that spares a sweep may be right on one side of a cell alone.
+const FORMS: u32 = 8
+
+/// A place or a way along x and z in the form `form` of eight.
+fn turned(at: [f64; 2], form: u32) -> [f64; 2] {
+    let (x, z) = (at[0], at[1])
+    for _ in 0..form % 4 {
+        let was = x
+        x = -z
+        z = was
+    }
+    [if form < 4 { x } else { -x }, z]
+}
+
+/// The place that `turned` takes to `at`.
+fn unturned(at: [f64; 2], form: u32) -> [f64; 2] {
+    let (x, z) = (if form < 4 { at[0] } else { -at[0] }, at[1])
+    for _ in 0..(4 - form % 4) % 4 {
+        let was = x
+        x = -z
+        z = was
+    }
+    [x, z]
+}
+
+/// The yaw that leads along x and z.
+fn yaw_to(way: [f64; 2]) -> u16 {
+    let steps = (way[0].atan2(way[1]) / (2.0 * std.f64.PI) * 65_536.0).round().to_i32_sat()
+    (steps & 0xffff).to_u16()
+}
+
+/// The yaw that leads where east leads, in `form`.
+fn east(form: u32) -> u16 { yaw_to(turned([1.0, 0.0], form)) }
+
+/// Feet at `at` along x and z in `form`, at the height `y`.
+fn feet_at(at: [f32; 2], y: f32, form: u32) -> [f32; 3] {
+    let to = turned([at[0].to_f64(), at[1].to_f64()], form)
+    [to[0].to_f32(), y, to[1].to_f32()]
+}
+
+/// Where the body is along x and z, seen in `form`.
+fn seen(state: core.movement.ActorState, form: u32) -> [f64; 2] {
+    let at = metres(state)
+    unturned([at[0].to_f64(), at[2].to_f64()], form)
+}
+
+/// Marks whole the voxel at the height `y` whose middle is at `at` in `form`.
+fn Store.block(mut s: Store, at: [i32; 2], y: i32, form: u32) {
+    let to = turned([at[0].to_f64() + 0.5, at[1].to_f64() + 0.5], form)
+    s.set_mark([to[0].floor().to_i32_sat(), y, to[1].floor().to_i32_sat()], .Whole)
+}

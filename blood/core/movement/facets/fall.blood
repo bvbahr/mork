@@ -1,0 +1,388 @@
+/// How a body comes down: a fall turned in straight pieces along every face that does not bear it, and the question of
+/// whether anything does, which is a short fall from rest.
+namespace core.movement.facets
+
+/// A climb that gets less than this of a longer way ends the leg for this tick; also the fine grain of a fall's piece
+/// and the most the feet alone may rise over the head under a roof.
+priv const CRAWL: i32 = METRE / 1024
+/// The most pieces the question of bearing makes, and the most pieces on end a tick's fall may make that get nowhere.
+priv const TURNS: u32 = 8
+/// A straight fall past this forgets the faces held before it, as they may no longer lie beside the body.
+priv const FELL_CLEAR: i32 = 4
+/// Within this on every axis of where faces were last held anew, a stopped way means the body is wedged there.
+priv const STILL_NEAR: i32 = 16
+/// The rounding of eight pieces added to what an exhausted question sank when judging the slope of the way it got.
+priv const EXHAUSTED_SLACK: i32 = 16
+/// A piece that spends at least one of this many of itself grows the grain; any other got nowhere.
+priv const GAIN_SHARE: i64 = 8
+
+/// What a fall did.
+struct Fall {
+    /// Whether it began against what was under the box.
+    touched: bool,
+    sank: i32,
+    aside: [i32; 2],
+    ran_out: bool,
+    faces: Faces,
+}
+
+/// How high a body must lift to pass along `across` one axis at a time without entering any held face that looks up.
+priv fn lift_over(faces: Faces, across: [i32; 2]) -> i64 {
+    let over: i64 = 0
+    for i in 0..faces.count {
+        let n = faces.at(i)
+        if n[1] <= 0 { continue }
+        let (x, z) = (-n[0].to_i64() * across[0].to_i64(), -n[2].to_i64() * across[1].to_i64())
+        let into = std.num.max(x, 0) + std.num.max(z, 0)
+        if into != 0 { over = std.num.max(over, into / n[1].to_i64() + 2) }
+    }
+    over
+}
+
+/// One straight piece of a fall: its length along the line, its drop and sideways shift, and the lift its held faces ask
+/// for along `across`.
+@derive(Copy)
+priv struct Straight { len: i32, drop: i32, across: [i32; 2], raise: i64 }
+
+priv fn Straight.whole(faces: Faces, way: Way, len: i32) -> Straight {
+    let (drop, across) = way.slid(len)
+    Straight { len, drop, across, raise: lift_over(faces, across) }
+}
+
+/// The piece cut so that its staircase, which takes `off` of the line, fits in `room`, or the least step along `way`
+/// that the grid can tell, which goes down by no more than `quarter`.
+priv fn Straight.cut(s: Straight, faces: Faces, way: Way, left: i32, quarter: i32, room: i32, off: i64) -> Straight {
+    let unit = [toward(way.toward[0]), toward(way.toward[2])]
+    let play = lift_over(faces, unit) + 1
+    let scaled = narrow(s.len.to_i64() * std.num.max(room.to_i64() - play, 0) / off)
+    let (drop, across) = way.slid(scaled)
+    if drop > 0 { return Straight { len: scaled, drop, across, raise: lift_over(faces, across) } }
+    let (len, least) = way.least(left, quarter)
+    Straight { len, drop: least, across: unit, raise: lift_over(faces, unit) }
+}
+
+priv fn toward(by: i64) -> i32 {
+    if by > 0 {
+        1
+    } else if by < 0 {
+        -1
+    } else {
+        0
+    }
+}
+
+/// What one piece of a turned fall came to.
+struct Made {
+    /// How much of the fall the piece spent, out of `len`.
+    spent: i32,
+    len: i32,
+    /// Whether a lowered head got past what stopped the raised one, so the piece drops to the fine grain.
+    doubt: bool,
+    /// What the sweep down at the end of the piece met.
+    under: Option<Face>,
+}
+
+/// Whether a body that sank by `sank` in a fall of `PROBE` slid down no more than a slope at the limit: it sinks by the
+/// squared sine of the slope, of the way it falls.
+priv fn little(limit: Limit, sank: i32) -> bool {
+    let squared = limit.squared_tangent()
+    sank.to_i64() * (65_536 + squared) <= PROBE.to_i64() * squared
+}
+
+/// Lets the body down by `far`, turning the fall in straight pieces along every face that does not bear it. `asks` is
+/// true when called for the question of bearing.
+///
+/// Sweeps: one that `asks` takes `<= 65` (`1` first + `8 * 7` pieces + `7` straight drops + `1` exhaustion check);
+/// another begun past the cap takes `<= 8` (`1` first + `7` one piece); crossing the cap inside takes
+/// `<= (CAP - 1) + 7` and has `sank > 0` (`nowhere == TURNS` stops a fall that sinks by nothing at `<= 64`).
+fn Walker.fall<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells, far: i32, asks: bool) -> Fall {
+    let top = w.now.body.low[1]
+    let first = w.go(mut cells, .Y, -far)
+    // A slide rounds what it goes down to whole units, which may leave a body a unit or two over its face.
+    let touched = first.moved >= -ROUNDING && first.met is .Some(_)
+    let faces = Faces.NONE
+    let anew = w.now.body.low
+    let left = far + first.moved
+    let on = first.met
+    let grain = PROBE
+    let aside: [i32; 2] = [0; 2]
+    let (pieces, nowhere): (u32, u32) = (0, 0)
+    let ran_out = false
+    while left > 0 && (!asks || little(cells.limit, top - w.now.body.low[1])) {
+        if cells.replay_exhausted { break }
+        if if asks { pieces == TURNS } else { nowhere == TURNS || pieces > 0 && cells.reached_cap() } {
+            ran_out = true
+            break
+        }
+        let .Some(face) = on else {
+            let found = w.go(mut cells, .Y, -left)
+            left += found.moved
+            if -found.moved > FELL_CLEAR {
+                faces = Faces.NONE
+                anew = w.now.body.low
+            }
+            on = found.met
+            if on is .None { break }
+            continue
+        }
+        if bears(cells.limit, face) { break }
+        faces.add(normal(face, .Y, false))
+        let .Some(way) = way_down(faces, cells.limit) else {
+            if near(w.now.body.low, anew) { break }
+            faces = Faces.NONE
+            anew = w.now.body.low
+            continue
+        }
+        let (was, had) = (w.now.body, faces)
+        let .Some(made) = w.piece(mut cells, mut faces, way, far, left, grain, mut aside) else {
+            ran_out = true
+            break
+        }
+        pieces += 1
+        left -= made.spent
+        if made.spent.to_i64() * GAIN_SHARE >= made.len.to_i64() {
+            grain = std.num.min(grain * 4, PART)
+            nowhere = 0
+        } else {
+            nowhere += 1
+        }
+        if made.doubt { grain = CRAWL }
+        let stood = w.now.body == was
+        if stood && faces == had && !made.doubt { break }
+        if !stood { on = made.under }
+    }
+    // Exhausted work is no footing by itself: a piece with no sweep down may leave a free unit under the body.
+    if asks && ran_out && w.now.body.low[1] == top && on is .None {
+        if w.go(mut cells, .Y, -1).met is .Some(face) { faces.add(normal(face, .Y, false)) }
+    }
+    Fall { touched, sank: top - w.now.body.low[1], aside, ran_out, faces }
+}
+
+/// The way the faces leave a fall, if it is one that a body slides down.
+priv fn way_down(faces: Faces, limit: Limit) -> Option<Way> {
+    let way = faces.way()?
+    if way.toward[1] != 0 && !way.gentle(limit) { .Some(way) } else { .None }
+}
+
+priv fn near(a: [i32; 3], b: [i32; 3]) -> bool {
+    (a[0] - b[0]).abs() <= STILL_NEAR && (a[1] - b[1]).abs() <= STILL_NEAR && (a[2] - b[2]).abs() <= STILL_NEAR
+}
+
+/// Takes the whole body down `way` in one piece whose staircase stays within `grain` of the line, and adds to `faces`
+/// what stops it. None where even the least piece has no room.
+///
+/// A kind whose fall goes past 2^23 units in a tick is refused (`walks_on_facets`), a way goes aside by half its fall at
+/// most, and a depth grows by under 2^16, so no product here comes to 2^62.
+///
+/// Sweeps: `<= 7` (`1` head lift + `5` along x and z with the doubt's probe and the retry + `1` drop).
+priv fn Walker.piece<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    mut faces: Faces,
+    way: Way,
+    far: i32,
+    left: i32,
+    grain: i32,
+    mut aside: [i32; 2],
+) -> Option<Made> {
+    if cells.replay_exhausted { return .None }
+    let begun = w.now
+    let tall = begun.body.high[1] - begun.body.low[1]
+    let quarter = tall / 4
+    let piece = Straight.whole(faces, way, left)
+    let bound = std.num.min(grain, quarter)
+    let off = std.num.max(piece.raise, piece.drop.to_i64())
+    if off > bound.to_i64() { piece = piece.cut(faces, way, left, quarter, bound, off) }
+    if piece.raise > quarter.to_i64() { return .None }
+    let raise = piece.raise.to_i32()
+    let fine = grain == CRAWL
+    let whole = w.go(mut cells, .Y, if fine { std.num.max(raise - CRAWL, 0) } else { raise }).moved
+    if cells.replay_exhausted {
+        w.now = begun
+        return .None
+    }
+    let room = whole + CRAWL
+    if raise > room {
+        piece = piece.cut(faces, way, left, quarter, room, raise.to_i64())
+        if piece.raise > std.num.min(room, quarter).to_i64() {
+            w.now = begun
+            return .None
+        }
+        raise = piece.raise.to_i32()
+    }
+    // Within the volume already swept up; under a roof the feet alone take at most `CRAWL` over the head.
+    let head_up = if fine { std.num.max(raise - CRAWL, 0) } else { std.num.min(raise, whole) }
+    w.now.body = begun.body.moved(.Y, head_up)
+    w.now.body.low[1] = begun.body.low[1] + raise
+    if raise != 0 { w.now.rests = false }
+    // All pieces of one fall stay within half the fall (or the probe) plus rounding on each axis, for the reach.
+    let most = std.num.max(far / 2, PROBE) + ROUNDING
+    let (moved, stopped, doubt) = w.piece_along(mut cells, mut faces, piece, raise, fine, aside, most, begun.body.high[1])
+    let due = stopped ?? piece.drop
+    let found = w.go(mut cells, .Y, -(due + raise))
+    // A fall gains no height: footing is read from how far a body sank.
+    if w.now.body.low[1] > begun.body.low[1] {
+        w.now = begun
+        if found.met is .Some(face) { faces.add(normal(face, .Y, false)) }
+        return .Some(Made { spent: 0, len: piece.len, doubt, under: .None })
+    }
+    // Back at full height, within the volume the way down just cleared.
+    w.now.body.high[1] = w.now.body.low[1] + tall
+    if found.met is .Some(face) { w.on = .Some(Footing { body: w.now.body, face }) }
+    aside[0] += moved[0]
+    aside[1] += moved[1]
+    let sunk = std.num.clamp(-found.moved - raise, 0, piece.drop)
+    let spent = if sunk == 0 { 0 } else { narrow(piece.len.to_i64() * sunk.to_i64() / piece.drop.to_i64()) }
+    .Some(Made { spent, len: piece.len, doubt, under: found.met })
+}
+
+/// Takes the lifted body along x and then z of a piece. Where something stops it, both axes keep the same share of the
+/// piece, or the free axis would take the body off its line. Says how far it came, the piece's drop where that was cut
+/// short, and whether a lowered head got past what stopped it.
+priv fn Walker.piece_along<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    mut faces: Faces,
+    piece: Straight,
+    raise: i32,
+    fine: bool,
+    aside: [i32; 2],
+    most: i32,
+    head: i32,
+) -> ([i32; 2], Option<i32>, bool) {
+    let start = w.now
+    let (x, z) = (held_aside(aside[0], most, piece.across[0]), held_aside(aside[1], most, piece.across[1]))
+    let found = w.go(mut cells, .X, x)
+    let moved = [found.moved, 0]
+    // The axis that is stopped: 0 for x, 1 for z.
+    let i: u64 = 0
+    if found.met is .None {
+        found = w.go(mut cells, .Z, z)
+        moved[1] = found.moved
+        i = 1
+    }
+    let .Some(face) = found.met else { return (moved, .None, false) }
+    let (axis, by) = (level_axis(i), if i == 0 { x } else { z })
+    let against = normal(face, axis, by > 0)
+    let (gone, of) = (found.moved.abs().to_i64(), std.num.max(piece.across[i].abs(), 1).to_i64())
+    // A face looking up comes nearer as the body sinks, so the way down meets its plane sooner.
+    if against[1] > 0 {
+        let (nx, ny, nz) = (against[0].to_i64(), against[1].to_i64(), against[2].to_i64())
+        let level = nx * moved[0].to_i64() + nz * moved[1].to_i64()
+        let across = nx * piece.across[0].to_i64() + nz * piece.across[1].to_i64()
+        let down = across - ny * piece.drop.to_i64()
+        if level < 0 && down < level {
+            gone = -level
+            of = -down
+        }
+    }
+    let drop = narrow(piece.drop.to_i64() * gone / of)
+    let doubt = false
+    if !fine && std.num.max(raise, piece.drop) > CRAWL {
+        w.now.body.high[1] = head - drop
+        doubt = w.go(mut cells, axis, sign(by)).moved != 0
+    }
+    if !doubt { faces.add(against) }
+    w.now = start
+    let back_x = held_aside(aside[0], most, narrow(piece.across[0].to_i64() * gone / of))
+    let back_z = held_aside(aside[1], most, narrow(piece.across[1].to_i64() * gone / of))
+    moved = [w.go(mut cells, .X, back_x).moved, 0]
+    moved[1] = w.go(mut cells, .Z, back_z).moved
+    (moved, .Some(drop), doubt)
+}
+
+/// As much of `by` as keeps a fall that has gone `aside` within `most` of where it began.
+priv fn held_aside(aside: i32, most: i32, by: i32) -> i32 { std.num.clamp(by, -most - aside, most - aside) }
+
+/// Whether something bears the body where it is: what is right under it, or, where that alone is too steep, that it
+/// cannot slide down from rest. The one answer for standing, jumping and promotion, and it asks no speed and no tick.
+///
+/// The look is the turned fall's answer and not one near it, which the tests hold it to.
+///
+/// Sweeps: `<= 68` (`3` look + `65` `slides_little`), or `<= 67` where a sweep down has just ended here.
+fn Walker.borne<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells) -> bool {
+    if w.now.rests || cells.replay_exhausted { return true }
+    if w.asked is .Some(asked) && asked.low == w.now.body.low { return asked.borne }
+    let at = w.now
+    let looked = w.look(mut cells)
+    w.now = at
+    let borne = if looked is .Some(answer) { answer } else { w.slides_little(mut cells) }
+    w.now = at
+    w.asked = .Some(Asked { low: at.body.low, borne })
+    borne
+}
+
+/// Whether a fall from here, turned along what it meets, leaves the body at rest or sinks no more than a slope at the
+/// limit does.
+fn Walker.slides_little<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells) -> bool {
+    let fall = w.fall(mut cells, PROBE, true)
+    if !fall.touched { return false }
+    if fall.sank == 0 { return true }
+    if !little(cells.limit, fall.sank) { return false }
+    if !fall.ran_out { return true }
+    let got = [fall.aside[0].to_i64(), (fall.sank + EXHAUSTED_SLACK).to_i64(), fall.aside[1].to_i64()]
+    fall.aside != [0; 2] && Way.of(got).gentle(cells.limit)
+}
+
+/// What `Walker.slides_little` would answer, where its first turn settles it, in that turn's own whole numbers and with
+/// less asked of the ground. None where it takes more turns or something stands beside the first. It leaves the body
+/// wherever it came to.
+///
+/// Sweeps: `<= 3` (`1` down + `1` filled + `1` down), `<= 2` where a sweep down has just ended here.
+fn Walker.look<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells) -> Option<bool> {
+    let sunk: i32 = 0
+    let under: Option<Face> = .None
+    if w.on is .Some(on) && on.body == w.now.body {
+        under = .Some(on.face)
+    } else {
+        // A sweep tells of what it meets short of its length.
+        let found = w.go(mut cells, .Y, -ROUNDING - 1)
+        sunk = -found.moved
+        under = found.met
+    }
+    let .Some(face) = under else { return .Some(false) }
+    // Where the fall ends here, what it has sunk says whether it is borne.
+    if !little(cells.limit, sunk) { return .Some(false) }
+    if bears(cells.limit, face) { return .Some(true) }
+    let out = normal(face, .Y, false)
+    if out[1] <= 0 { return .None }
+    let faces = Faces.NONE
+    faces.add(out)
+    let .Some(way) = faces.way() else { return .Some(true) }
+    if way.toward[1] == 0 { return .Some(true) }
+    let (drop, across) = way.slid(PROBE - sunk)
+    if drop == 0 { return .None }
+    // What the turn's two ways along and its way down go into. Over a single face it needs no lift.
+    let first = w.now.body.moved(.X, across[0])
+    let end = first.moved(.Z, across[1])
+    let into = [
+        ahead(w.now.body, .X, across[0]),
+        ahead(first, .Z, across[1]),
+        ahead(end, .Y, -drop),
+    ]
+    if !cells.spend() { return .Some(true) }
+    let filled = cells.filled(into)
+    if filled & 0b011 != 0 { return .None }
+    if w.tops is .Some(tops) && tops.stop_down(mut cells, end, -drop, -drop) is .Some(_) { return .None }
+    w.now.body = end
+    w.now.rests = false
+    let down = Sweep { moved: -drop, met: .None }
+    if filled != 0 { down = w.go(mut cells, .Y, -drop) }
+    // Further turns only sink it further.
+    if !little(cells.limit, sunk - down.moved) { return .Some(false) }
+    if down.met is .Some(face) && !bears(cells.limit, face) { return .None }
+    .Some(true)
+}
+
+/// What the box enters when it moves `by` along `axis`.
+priv fn ahead(body: Aabb, axis: Axis, by: i32) -> Aabb {
+    let (a, out) = (axis.index(), body)
+    if by > 0 {
+        out.low[a] = body.high[a]
+        out.high[a] = body.high[a] + by
+    } else {
+        out.low[a] = body.low[a] + by
+        out.high[a] = body.low[a]
+    }
+    out
+}
