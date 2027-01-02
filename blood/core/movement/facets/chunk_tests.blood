@@ -1,0 +1,85 @@
+namespace core.movement.facets
+
+/// A chunk whose depth at a corner, in voxels, is what `depth` says of its place in voxels.
+priv fn chunk_where(depth: ([i32; 3]) -> f64) -> ChunkGround {
+    let nodes: [i16; 125] = [0; 125]
+    for n in 0..NODES {
+        let place = [n % NODES_A_SIDE, n / (NODES_A_SIDE * NODES_A_SIDE), n / NODES_A_SIDE % NODES_A_SIDE]
+        let voxels: [i32; 3] = [0; 3]
+        for axis in 0u64..3 { voxels[axis] = (place[axis] * CELL_VOXELS).to_i32() }
+        nodes[n] = (depth(voxels) * 256.0).floor().to_i16()
+    }
+    ChunkGround.new(nodes)
+}
+
+test "the lengths written out are those of the cells and nodes" {
+    assert NODES == 125 && CELLS == 64 && core.world.shape.SolidShape.CODE_BITS == 4
+}
+
+test "a mark reads back and leaves every other as it was" {
+    let ground = chunk_where { _p => -4.0 }
+    let marks: Vec<Option<Mark>> = [.None, .Some(.Nothing), .Some(.Whole)]
+    for code in 1u8..=9 { marks.push(.Some(.Shaped(core.world.shape.SolidShape.of_code(code).get()?))) }
+    // Twice over the chunk, so that each voxel changes its mark for another.
+    for round in 0u64..2 {
+        for index in 0..core.world.coords.VOLUME {
+            let (x, y, z) = core.world.coords.local_xyz(index)
+            ground.set_mark([x, y, z], marks[(index + 5 * round) % marks.len()])
+        }
+        for index in 0..core.world.coords.VOLUME {
+            let (x, y, z) = core.world.coords.local_xyz(index)
+            assert ground.mark([x, y, z]) == marks[(index + 5 * round) % marks.len()]
+        }
+    }
+    assert ground.shaped == std.u64.MAX
+    for index in 0..core.world.coords.VOLUME {
+        let (x, y, z) = core.world.coords.local_xyz(index)
+        ground.set_mark([x, y, z], .None)
+    }
+    assert ground == chunk_where { _p => -4.0 }
+}
+
+test "a cell is all ground or all open where its corners say so" {
+    // Ground below 8 voxels: a depth of zero at 8 is open.
+    let ground = chunk_where { p => 8.0 - p[1].to_f64() }
+    let layer: u64 = 0xffff
+    assert ground.solid == layer && ground.open == layer << 32 | layer << 48
+    assert ground.filled([3, 7, 3]) && ground.wholly_ground([3, 7, 3]) && !ground.holds_ground([3, 8, 3])
+}
+
+test "a voxel the ground only enters is a sliver" {
+    // Ground below 6.25 voxels: the middle of voxel 6 is open.
+    let low = chunk_where { p => 6.25 - p[1].to_f64() }
+    assert low.sliver([5, 6, 5]) && !low.filled([5, 6, 5]) && !low.wholly_ground([5, 6, 5])
+    assert low.wholly_ground([5, 5, 5]) && !low.holds_ground([5, 7, 5])
+    let high = chunk_where { p => 6.75 - p[1].to_f64() }
+    assert high.filled([5, 6, 5]) && !high.sliver([5, 6, 5]) && !high.wholly_ground([5, 6, 5])
+}
+
+test "the ground reaches into a voxel as far as its highest point there" {
+    for axis in 0u64..3 {
+        // The surface is `at` voxels along an axis from the chunk's low side and rises by `rise` in one across it, the
+        // ground on its low side (`up` 1) or its high side.
+        for (up, at, rise, voxel, wanted) in [
+            (1i32, 6.25f64, 0.0f64, 6u64, 0.25f32),
+            (1, 6.25, 0.5, 6, 0.75),
+            (1, 6.25, 1.0, 6, 1.0),
+            (1, 6.25, 0.0, 5, 1.0),
+            (1, 6.25, 0.0, 7, 0.0),
+            (-1, 6.25, 0.0, 6, 0.75),
+            (-1, 6.25, 0.5, 6, 0.75),
+            (-1, 6.25, 0.0, 7, 1.0),
+            (-1, 6.25, 0.0, 5, 0.0),
+        ] {
+            let across = (axis + 1) % 3
+            let ground = chunk_where { p =>
+                up.to_f64() * (at + rise * (p[across].to_f64() - 5.0) - p[axis].to_f64())
+            }
+            let (place, toward): ([u64; 3], [i32; 3]) = ([5; 3], [0; 3])
+            place[axis] = voxel
+            toward[axis] = up
+            let got = ground.reach_into(place, toward)
+            assert (got - wanted).abs() < 1e-6
+        }
+    }
+}

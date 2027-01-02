@@ -1,0 +1,71 @@
+namespace core.movement.facets.depth
+
+/// The depth at a place by the field's own words: walk from the low corner towards the high one along the axes in the
+/// order of the place's coordinates, the greatest first. It shares no table with what it checks.
+priv fn brute_depth(cell: [i32; 8], p: [i32; 3]) -> i64 {
+    let corner: u64 = 0
+    let depth = cell[0].to_i64() * core.movement.facets.CELL.to_i64()
+    for _ in 0..3 {
+        // The greatest of the coordinates not gone yet, the first of equals.
+        let furthest: Option<u64> = .None
+        for i in 0u64..3 {
+            if corner >> i & 1 != 0 { continue }
+            if furthest is .Some(f) && p[i] <= p[f] { continue }
+            furthest = .Some(i)
+        }
+        let .Some(i) = furthest else { assert false }
+        let next = corner | 1 << i
+        depth += (cell[next] - cell[corner]).to_i64() * p[i].to_i64()
+        corner = next
+    }
+    depth
+}
+
+/// The tetrahedron told by a place's order is the first whose own order the place is in, on borders of several too.
+test "a place is held by the first tetrahedron that has it" {
+    for n in 0i32..125 {
+        let place: [i32; 3] = [n % 5, n / 5 % 5, n / 25]
+        let first: Option<u64> = .None
+        for t in 0..TETRAHEDRA {
+            let along = axes(t)
+            if first == .None && place[along[0]] >= place[along[1]] && place[along[1]] >= place[along[2]] {
+                first = .Some(t)
+            }
+        }
+        assert first == .Some(holding(place))
+    }
+}
+
+/// The linear pieces of a box's part of a cell have their corners where every coordinate is one of the box's six
+/// bounds, so the greatest of the depth over those places is the greatest over the box.
+test "the greatest depth is that of a search over every corner" {
+    let r = core.movement.facets.Rng { state: 7 }
+    let step = core.movement.facets.CELL / 8
+    for case in 0..100_000 {
+        let cell: [i32; 8] = [0; 8]
+        for i in 0u64..8 { cell[i] = r.to(2001) - 1000 }
+        let clip = core.movement.facets.Aabb { low: [0; 3], high: [0; 3] }
+        for i in 0u64..3 {
+            let (a, b) = (r.to(9) * step, r.to(9) * step)
+            clip.low[i] = std.num.min(a, b)
+            clip.high[i] = std.num.max(a, b)
+        }
+        let bounds = [clip.low[0], clip.low[1], clip.low[2], clip.high[0], clip.high[1], clip.high[2]]
+        let brute = std.i64.MIN
+        for x in bounds {
+            if x < clip.low[0] || x > clip.high[0] { continue }
+            for y in bounds {
+                if y < clip.low[1] || y > clip.high[1] { continue }
+                for z in bounds {
+                    if z < clip.low[2] || z > clip.high[2] { continue }
+                    brute = std.num.max(brute, brute_depth(cell, [x, y, z]))
+                }
+            }
+        }
+        let found = std.i64.MIN
+        for t in 0..TETRAHEDRA {
+            if greatest(cell[0], gradient(cell, t), t, clip, .None) is .Some(g) { found = std.num.max(found, g.depth) }
+        }
+        std.test.assert_eq("case $case", found, brute)
+    }
+}

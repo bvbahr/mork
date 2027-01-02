@@ -1,0 +1,53 @@
+/// A body's box on faceted ground (D-BBQJOQ6UQIO44Q34): what of the ground is solid, whether a box overlaps it and how
+/// far a box gets along an axis before it would. Everything is in whole numbers, so that the order of the arithmetic
+/// cannot matter and no tolerance is needed (D-276Z5EFVMZJ73CIW), and nothing here allocates (D-PSG42SGCEEZ762OS).
+///
+/// A voxel marked whole is its cube, one marked empty is nothing, and an unmarked voxel is the part of its cube where
+/// the ground's depth is above zero. A voxel marked with a shape is that shape (`core.world.shape`) and nothing else.
+/// The depth is given at the corners of cells and is linear in each of a cell's six tetrahedra. A depth of zero is
+/// open, and touching is not overlapping.
+///
+/// Lengths and places are in units of 2^-20 m, measured from the low corner of a chunk that the caller names, the
+/// body's own. Depths are in 256ths of a voxel.
+namespace core.movement.facets
+
+/// Units to a metre.
+pub const METRE: i32 = 1 << 20
+/// A voxel's edge.
+pub const VOXEL: i32 = METRE / core.world.coords.VOXELS_PER_METRE.to_i32()
+/// The voxels along the edge of a cell of the ground's depths.
+pub const CELL_VOXELS: u64 = 4
+/// A cell's edge.
+pub const CELL: i32 = VOXEL * CELL_VOXELS.to_i32()
+/// The cells along a chunk's edge: a cell lies within one chunk.
+pub const CHUNK_CELLS: u64 = core.world.coords.EDGE / CELL_VOXELS
+
+/// The ground, as a store of chunks holds it.
+pub trait Ground {
+    /// The chunk's ground, or none where it is not held.
+    fn chunk(g: Self, at: core.world.coords.ChunkPos) -> Option<view ChunkGround>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Axis { X, Y, Z }
+
+/// The axis's place in an `[x, y, z]`.
+pub fn Axis.index(a: Axis) -> u64 {
+    match a {
+        .X => 0,
+        .Y => 1,
+        .Z => 2,
+    }
+}
+
+/// A box with its sides along the axes. It is open: what it only touches it does not overlap.
+@derive(Copy, Eq, Show)
+pub struct Aabb { pub low: [i32; 3], pub high: [i32; 3] }
+
+/// The box, moved `by` along `axis`.
+pub fn Aabb.moved(b: Aabb, axis: Axis, by: i32) -> Aabb {
+    let out = b
+    out.low[axis.index()] += by
+    out.high[axis.index()] += by
+    out
+}

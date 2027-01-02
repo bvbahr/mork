@@ -1,0 +1,47 @@
+namespace core.movement.facets
+
+/// The steepest ground that bears a body and may be walked up: the squared tangent of its slope, in 65536ths. A sweep
+/// also tells of a facet within it ahead of steeper ones. Content sets it (`MorkWorldgen.walk_limit`).
+@derive(Copy, Eq, Show)
+pub struct Limit {
+    priv squared: u32,
+    /// The root of `squared` in 65536ths, rounded down, taken once here for the steps that ask it in every tick.
+    priv root: u32,
+}
+
+/// Level ground alone, for a world without faceted ground, whose content names no slope and which never asks one.
+pub const Limit.LEVEL: Limit = Limit { squared: 0, root: 0 }
+
+/// The steepest slope a world may walk up, as a squared tangent: 64 degrees. Past it a window read for a body of the
+/// content's greatest box, `MAX_BODY_METRES` (a radius of 2 m, a height of 4 m), can take more than the `MOST_CELLS`
+/// cells, each 2 m a side, that a gather holds. The tightest is the drawing's search for the ground under a walker
+/// (`probe_faceted_walker`): across it takes 3 by 3 cells, which leaves 7 up and down, so 12 m of height; the box takes
+/// 4 m of it and the search 1 m each way, which leaves 6 m for the drop under the box's middle, √2 × 2 m × tan. So
+/// tan ≤ 2.12, or 64.7 degrees. The others have more room: a hunter's half-metre wall probe takes 4 by 3 cells and so 5
+/// up and down, 3.6 m of rise in its 0.5 m, or 82 degrees; a door's search holds its rise to 1.5 m; and a step whose
+/// climb takes too many cells is refused by the kind's name (`walks_on_facets`).
+pub const Limit.MOST_SQUARED_TANGENT: u32 = 275_497
+
+/// None above `Limit.MOST_SQUARED_TANGENT`.
+pub fn Limit.new(squared_tangent: u32) -> Option<Limit> {
+    if squared_tangent > Limit.MOST_SQUARED_TANGENT { return .None }
+    .Some(Limit { squared: squared_tangent, root: (squared_tangent.to_u64() << 16).isqrt().to_u32() })
+}
+
+/// Whether a facet whose depth grows by `grows` along x, y and z faces up and is no steeper than the limit.
+pub fn Limit.holds(l: Limit, grows: [i32; 3]) -> bool {
+    let (x, y, z) = (grows[0].to_i64(), grows[1].to_i64(), grows[2].to_i64())
+    y < 0 && (x * x + z * z) << 16 <= l.squared.to_i64() * (y * y)
+}
+
+/// The limit's tangent in 65536ths, rounded down.
+pub fn Limit.tangent(l: Limit) -> i64 { l.root.to_i64() }
+
+/// How far a way of `dist` grid units rises at the limit, and two units of rounding. Kept to a quarter of an `i32`,
+/// past which no box is gathered, so that whoever adds a body's height to it stays in range.
+pub fn Limit.rise(l: Limit, dist: i32) -> i32 {
+    let rise = dist.unsigned_abs().to_i64() * l.tangent() >> 16
+    std.num.min(rise, (std.i32.MAX / 4).to_i64()).to_i32() + 2
+}
+
+pub fn Limit.squared_tangent(l: Limit) -> i64 { l.squared.to_i64() }

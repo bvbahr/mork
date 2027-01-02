@@ -1,0 +1,27 @@
+namespace core.movement.facets
+
+/// The slope the game is played at, 50 degrees, for tests that are not about the limit.
+pub fn fifty_degrees() -> Limit fails { std.NotFound } { Limit.new(93_080).get()? }
+
+test "a limit is no steeper than a gather has room for" {
+    assert Limit.new(Limit.MOST_SQUARED_TANGENT).is_some()
+    assert Limit.new(Limit.MOST_SQUARED_TANGENT + 1) == .None
+}
+
+test "a limit holds what faces up and is no steeper" {
+    // A squared tangent of 1: 45 degrees.
+    let limit = Limit.new(65_536).get()?
+    assert limit.holds([3, -5, 4]) && limit.holds([0, -1, 0])
+    assert !limit.holds([3, -4, 4]) && !limit.holds([0, 5, 0]) && !limit.holds([0, 0, 0])
+    // The steepest change of depth there is, which a shorter number would not hold squared.
+    assert !limit.holds([65_535, -65_534, 0]) && limit.holds([65_535, -65_535, 0])
+    assert Limit.LEVEL.holds([0, -1, 0]) && !Limit.LEVEL.holds([1, -65_535, 0])
+}
+
+test "a rise is the way times the tangent and two units over" {
+    let limit = Limit.new(65_536).get()?
+    assert limit.tangent() == 65_536 && limit.rise(METRE) == METRE + 2 && limit.rise(-METRE) == METRE + 2
+    assert limit.rise(std.i32.MIN) == std.i32.MAX / 4 + 2
+    // 65536 times the tangent of 50 degrees, 1.19175.
+    assert fifty_degrees()?.tangent() == 78_103
+}
