@@ -11,6 +11,9 @@ export BLOOD_DB=$blood_out/store
 export BLOOD_CACHE_DIR=$blood_root/cache
 export BLOOD_CC=$blood_checkout/tools/blood/cc
 export BLOOD_JOBS=${BLOOD_JOBS:-4}
+# What ships has to run on any 64-bit x86, as the Rust does. Blood's own default needs AVX2, and would trap on a player's
+# older machine without a word at build time.
+export BLOOD_CPU=${BLOOD_CPU:-generic}
 
 # rust <command...>: runs it in this checkout, inside mise, one at a time over all the port's workers. The wait for the
 # others isn't counted against the command's own time.
