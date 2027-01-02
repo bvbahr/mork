@@ -1,33 +1,31 @@
-// What the look of the cracks is judged by (`harness run cracks-look`, by night `cracks-look-night`): one brick
-// building of the base world (terrain seed 1618033988749), whose +x face has brick, window glass and a concrete
-// floor's edge, with the ground beside it rising and, south of it, bare dirt, and a ladder up its shaft. The runs
-// give the client its cracks themselves; each viewpoint frames rows of them at all three stages, whole blocks
-// between. No slope is among them: content may not yet give a block one.
-// Coordinates in metres, two voxels a metre.
-import { added, change } from '../lib/overlay.ts';
-import base from './base.content.ts';
+// What the look of the cracks is judged by (`harness run cracks-look`, by night `cracks-look-night`): the shops of
+// `places.shops`, whose brick shop's -x face has brick and window glass with a dirt road and rising ground before it,
+// a ladder on its stairs' wall seen through the room, and a concrete shop's -x face behind it (new houses hide the
+// concrete floor's edge, so cracks on concrete go on the concrete shop). The runs give the client its cracks
+// themselves; each viewpoint frames rows of them at all three stages, whole blocks between. The shops have one storey,
+// so day and night share these views. Coordinates in metres, two voxels a metre.
+import { change } from '../lib/overlay.ts';
+import newGround from './new-ground.ts';
+import places from './places.ts';
 
+const [X, Z] = places.shops.spawn;
 const viewpoint = (name: string, eye_m: number[], target_m: number[]) => ({ name, eye_m, target_m, hold_ms: 1500 });
 
-// The building's storeys are alike, so its views serve any of them: `lift_m` raises them above the lowest.
-export const viewpoints = (lift_m: number) => [
-  viewpoint('ladder-near', [-36, 7 + lift_m, -39.25], [-36, 7 + lift_m, -36.75]),
-  viewpoint('ladder-far', [-42, 7.5 + lift_m, -43], [-36, 7 + lift_m, -36.75]),
-  viewpoint('wall-10m', [-25, 7.75 + lift_m, -39.5], [-35, 7.75 + lift_m, -39.5]),
-  viewpoint('wall-near', [-32.4, 7.75 + lift_m, -39.5], [-35, 7.75 + lift_m, -39.5]),
-  viewpoint('dirt-near', [-36.5, -1.5, -32.75], [-38.75, -3.5, -32.75]),
-  viewpoint('dirt-10m', [-31, 2, -32.75], [-38.75, -3.5, -32.75]),
-  viewpoint('steps-near', [-33.25, -0.25, -34.25], [-33.5, -2, -36.75]),
-  viewpoint('steps-10m', [-33.25, 3.5, -28], [-33.5, -1.75, -36.75]),
+const viewpoints = [
+  viewpoint('ladder-near', [-5312.0, 6.25, 3839.5], [-5310.0, 6.25, 3839.5]),
+  viewpoint('ladder-far', [-5317.5, 6.25, 3839.5], [-5310.0, 6.25, 3839.5]),
+  viewpoint('wall-10m', [-5329.0, 6.75, 3841.5], [-5319.0, 6.75, 3841.5]),
+  viewpoint('wall-near', [-5322.0, 6.75, 3841.5], [-5319.0, 6.75, 3841.5]),
+  viewpoint('concrete-10m', [-5300.0, 7.25, 3841.5], [-5290.0, 7.25, 3841.75]),
+  viewpoint('concrete-near', [-5292.6, 7.25, 3841.75], [-5290.0, 7.25, 3841.75]),
+  viewpoint('dirt-near', [-5325.0, 6.0, 3847.25], [-5322.75, 4.0, 3847.25]),
+  viewpoint('steps-near', [-5321.0, 6.25, 3842.25], [-5320.75, 4.5, 3839.75]),
 ];
 
-export default change(base, {
-  'view.json': { camera: { viewpoints: viewpoints(0) } },
-  'client.json': { visit: { centre: [-5, 0, -5] } },
+export default change(newGround, {
+  'view.json': { camera: { viewpoints } },
+  'client.json': { visit: { centre: [-664, 0, 480] } },
   'server.json': {
-    players: { spawn_x: -62, spawn_z: -70, spawn_spacing_voxels: 4 },
-    world: {
-      mobs: { 'demo:near': added({ kind: 'mork.bestiary:zombie_1', x: -33, z: -35, heading_deg: 0 }) },
-    },
+    players: { spawn_x: X, spawn_z: Z, spawn_spacing_voxels: 4 },
   },
 });
