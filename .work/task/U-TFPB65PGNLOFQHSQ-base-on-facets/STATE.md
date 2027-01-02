@@ -37,7 +37,11 @@ The owner, 2027-01-02: the new ground is finished in Rust, and after it main get
 
 Merge 3 is next: pictures, demos and windows on the new ground (brief `new-ground/merge-3.md` on the shelf). Then the base set, then the removal.
 
-Merge 4 waits for the owner, who answers five things on a sheet (`new-ground/changeover/changeover.ask.json` on the shelf): a new game's start hour, where a new player stands, that worlds saved on the old ground can't be opened, where a returning player stands whose own column has no clear place (in a column near by, as the new ground does, or at the saved place, as D-O6BDOCIVQ4Z5N5CU has it), and the speed on slopes.
+Merge 4 is free to follow. The owner answered its sheet on 2027-01-02 (`new-ground/changeover/changeover.ask.json` on the shelf):
+- a new world starts at 10 in the morning, and a new player on the road south of the first village; both "tunable in content"
+- worlds saved on the old ground aren't opened any more: "pre-pre-alpha - nothing owed"
+- who comes back where no place above or below is clear gets one to the side, up to 2.5 m each way, as the new ground does (D-O6BDOCIVQ4Z5N5CU)
+- what a big horde walking uphill costs the client's main thread more than was accepted in December is accepted
 
 `l512`'s floor is judged by the means of several runs (D-3UGQUK4HPJVBXI5Y): a merge that touches stepping, perceiving, their reach or where `l512` stands compares those means again.
 
