@@ -1,0 +1,265 @@
+namespace core.replica
+
+/// What a test doesn't turn on: more than any does in a call.
+const AMPLE: Limits = Limits { completions: 1000, held_changes: 1000, view_distance_checks: 4096, held_checks: 4096 }
+
+fn Replica.look(mut r: Replica, centre: core.world.coords.ChunkPos, view: ViewDistance) {
+    assert (try r.look_from(centre, view)) is .Ok(_)
+}
+
+/// One call, whose jobs are done at once. What it handed out.
+priv fn Replica.call(mut r: Replica) -> Vec<Work> {
+    let work: Vec<Work> = []
+    r.follow(1000, mut work)
+    for one in work { r.done(one) }
+    work
+}
+
+/// Books for `most` chunks that have the squares of the view from `centre`, and no chunk yet.
+priv fn with_squares(most: u64, limits: Limits, centre: core.world.coords.ChunkPos, view: ViewDistance) -> Replica {
+    let r = Replica.new(most, 1, Limits { held_changes: 0, ..limits })
+    r.look(centre, view)
+    while r.call().len() > 0 { }
+    r.limits = limits
+    r
+}
+
+/// The chunks wanted, in order.
+fn Replica.wanted(r: Replica) -> Vec<core.world.coords.ChunkPos> {
+    let out: Vec<core.world.coords.ChunkPos> = []
+    for place in r.places { if place is .Some(pos) { out.push(pos) } }
+    out.sort()
+    out
+}
+
+/// The chunks of `view` from `centre`, in order, whether in the world or not.
+priv fn box(centre: core.world.coords.ChunkPos, view: ViewDistance) -> Vec<core.world.coords.ChunkPos> {
+    let (wide, tall) = (view.horizontal.to_i32(), view.vertical.to_i32())
+    let out: Vec<core.world.coords.ChunkPos> = []
+    for x in -wide..=wide {
+        for y in -tall..=tall { for z in -wide..=wide { out.push(at(centre.x + x, centre.y + y, centre.z + z)) } }
+    }
+    out
+}
+
+priv fn Replica.misses(r: Replica, centre: core.world.coords.ChunkPos, view: ViewDistance) -> u64 {
+    let out: u64 = 0
+    for pos in box(centre, view) { if r.slots.get(pos) is .None { out += 1 } }
+    out
+}
+
+test "what is held follows the view distance, and the farthest are let go when there is no room" {
+    let (view, here, stepped) = (seeing(1, 1), at(60, 0, 60), at(61, 0, 60))
+    let r = with_squares(30, AMPLE, here, view)
+    let _ = r.call()
+    assert r.wanted() == box(here, view)
+    // A step along x: nine chunks come into the view, and there is room for three.
+    r.look(stepped, view)
+    assert r.call().len() == 9
+    assert r.misses(stepped, view) == 0 && r.wanted().len() == 30
+    // Back again: those kept are still there, and only what the room needs is let go.
+    r.look(here, view)
+    assert r.call().len() == 6
+    assert r.misses(here, view) == 0 && r.wanted().len() == 30
+}
+
+test "a view at the world's floor wants only what is in the world" {
+    let floor = at(60, core.world.coords.MIN_CHUNK_Y, 60)
+    let r = with_squares(30, AMPLE, floor, seeing(1, 1))
+    let _ = r.call()
+    assert r.wanted().len() == 18 && r.view_held() == [18, 18]
+    assert r.is_at_rest()
+}
+
+test "a view wider than the books, or than a square, is refused and leaves what was asked before" {
+    let r = with_squares(9, AMPLE, at(60, 0, 60), seeing(1, 0))
+    for view in [seeing(1, 1), seeing(63, 0), seeing(std.u32.MAX / 4, 0), seeing(0, std.u32.MAX / 4)] {
+        assert (try r.look_from(at(60, 0, 60), view)) is .Err(_)
+    }
+    assert r.call().len() == 9
+}
+
+test "a leap to other squares changes no more a call than a call may" {
+    let (view, there) = (seeing(1, 0), at(1000, 0, 1000))
+    let r = with_squares(24, Limits { held_changes: 4, ..AMPLE }, at(64, 0, 64), view)
+    for _ in 0u64..3 { let _ = r.call() }
+    assert r.wanted().len() == 9
+    // Both the following of the view and the letting go of what left its squares have work from here.
+    r.look(there, view)
+    for _ in 0u64..8 {
+        let before = r.wanted()
+        let handed = r.call()
+        let (now, let_go): (Vec<core.world.coords.ChunkPos>, u64) = (r.wanted(), 0)
+        for pos in before { if !now.contains(pos) { let_go += 1 } }
+        for work in handed { if work is .Chunk { .. } { let_go += 1 } }
+        assert let_go <= 4
+    }
+    assert r.wanted() == box(there, view)
+}
+
+test "what leaves the view's squares is let go without need of room, a bounded few a call" {
+    let r = with_squares(200, AMPLE, at(128, 0, 0), seeing(4, 0))
+    let _ = r.call()
+    assert r.wanted().len() == 81
+    // One square is left in view, and one chunk more each way: of x from 128 to 255 without the border's columns, and of z
+    // from 0. Four by four of those held lie there.
+    r.look(at(190, 0, 60), seeing(0, 0))
+    r.limits = Limits { held_changes: 10, ..AMPLE }
+    // The first call also makes the chunk it is looked from.
+    for left in [73u64, 63, 53, 43, 33, 23, 17, 17] {
+        let _ = r.call()
+        std.test.assert_eq("wanted", r.wanted().len(), left)
+    }
+    for pos in r.wanted() { assert pos.x > 128 && pos.z > 0 }
+}
+
+test "a view that keeps moving has every ring of it wanted in time" {
+    let (view, calls) = (seeing(6, 2), 4u64)
+    // A walk of the whole view takes more calls than a step is given here, and the chunks a step brings in take fewer: at
+    // most 13 by 13 of them, one let go and one made each.
+    let limits = Limits { view_distance_checks: 128, held_changes: 128, ..AMPLE }
+    assert 128 * calls < 13 * 13 * 5
+    let centre = at(40, 0, 40)
+    let r = with_squares(15 * 15 * 5, limits, centre, view)
+    while r.misses(centre, view) > 0 { let _ = r.call() }
+    // Along the ground, over a corner of it, up, down, and to and fro over one border.
+    for (n, times, step) in [(0u64, 8u64, at(1, 0, 0)), (1, 8, at(1, 0, 1)), (2, 8, at(0, 1, 0)), (3, 8, at(0, -1, 0)), (4, 16, at(1, 0, 0))] {
+        for k in 0..times {
+            let way = if n == 4 && k % 2 == 1 { -1 } else { 1 }
+            centre = at(centre.x + step.x * way, centre.y + step.y, centre.z + step.z)
+            r.look(centre, view)
+            for _ in 0..calls { let _ = r.call() }
+            std.test.assert_eq("leg $n, step $k", r.misses(centre, view), 0)
+        }
+    }
+}
+
+test "a walk recentred part way round a ring still gives every chunk not given and kept" {
+    let (view, centre, gone_past) = (seeing(6, 2), at(40, 0, 40), 0u64)
+    let r = with_squares(15 * 15 * 5, AMPLE, centre, view)
+    // One call a step, too few for the first fill to end, so that every move finds a ring part walked. Every other call ends
+    // for want of room among the jobs, the rest at what a call may change.
+    for step in 0u64..48 {
+        let pressed = step % 2 == 1
+        r.limits = Limits { held_changes: if pressed { 128 } else { 40 }, ..AMPLE }
+        let work: Vec<Work> = []
+        r.follow(if pressed { 7 + step % 5 } else { 1000 }, mut work)
+        for one in work { r.done(one) }
+        let by = [at(1, 0, 0), at(0, 0, 1), at(1, 1, 0), at(-1, 0, 0), at(0, -1, 1), at(1, 0, 1)][step / 2 % 6]
+        centre = at(centre.x + by.x, centre.y + by.y, centre.z + by.z)
+        r.look(centre, view)
+        let .Some(within) = r.within else { assert false }
+        let ahead = within
+        let left = walk(mut ahead)
+        for pos in box(centre, view) {
+            std.test.assert_msg(r.slots.get(pos) is .Some(_) || left.contains(pos), "step $step: $pos is neither wanted nor to come")
+        }
+        gone_past += box(centre, view).len() - left.len()
+    }
+    assert gone_past > 0
+}
+
+test "the levels follow the centre a bounded few slots a call" {
+    let (view, here) = (ViewDistance { horizontal: 3, vertical: 0, coarse_beyond: [0, 1] }, at(60, 0, 60))
+    let r = with_squares(200, Limits { held_checks: 2, ..AMPLE }, here, view)
+    let _ = r.call()
+    let .Some(slot) = r.held(here) else { assert false }
+    assert r.levels[slot] == 0
+    r.look(at(63, 0, 60), view)
+    assert r.levels[slot] == 0
+    let calls: u64 = 0
+    while r.levels[slot] == 0 {
+        let _ = r.call()
+        calls += 1
+    }
+    assert r.levels[slot] == 2 && calls > slot.to_u64() / 2
+    while !r.is_at_rest() { let _ = r.call() }
+}
+
+test "no chunk is handed out before its square is there, and the nearest square comes first" {
+    // At the corner of four squares, nearest to the one at the origin.
+    let (r, view, work): (Replica, ViewDistance, Vec<Work>) = (Replica.new(49, 1, AMPLE), seeing(3, 0), [])
+    r.look(at(1, 0, 0), view)
+    r.follow(1000, mut work)
+    let order: Vec<[i64; 2]> = []
+    while work.len() > 0 {
+        let .Ok(.Square { slot, square }) = try work.pop() else { assert false }
+        order.push(square)
+        assert work.len() == 0
+        // None other is handed out while one is made, and no chunk of it.
+        r.follow(1000, mut work)
+        assert work.len() == 0
+        r.done(.Square { slot, square })
+        r.follow(1000, mut work)
+        let (chunks, squares): (u64, Vec<Work>) = (0, [])
+        for one in work {
+            if one is .Chunk { pos, .. } {
+                assert square_of(pos) == square
+                chunks += 1
+                r.done(one)
+            } else {
+                squares.push(one)
+            }
+        }
+        assert chunks > 0
+        work = squares
+    }
+    assert order == [[0, 0], [0, -1], [-1, 0], [-1, -1]] || order == [[0, 0], [-1, 0], [0, -1], [-1, -1]]
+    assert r.wanted() == box(at(1, 0, 0), view) && r.is_at_rest()
+}
+
+test "a square's slot is not made anew while a chunk is made from it, and a view that turns back finds it whole" {
+    let (here, there, view) = (at(60, 0, 60), at(60 + 256, 0, 60), seeing(0, 0))
+    let (r, work): (Replica, Vec<Work>) = (with_squares(9, AMPLE, here, view), [])
+    r.follow(1000, mut work)
+    assert work == [Work.Chunk { slot: 0, pos: here }]
+    // The square there is of the same parity.
+    r.look(there, view)
+    for _ in 0u64..3 {
+        r.follow(1000, mut work)
+        assert work.len() == 1
+    }
+    r.look(here, view)
+    r.done(work[0])
+    assert r.call().len() == 1
+    r.look(there, view)
+    assert r.call() == [Work.Square { slot: 0, square: [2, 0] }]
+}
+
+test "a chunk let go while it is made keeps its slot until its job is back, which makes nothing" {
+    let (here, near, view) = (at(60, 0, 60), at(65, 0, 60), seeing(0, 0))
+    let (r, work): (Replica, Vec<Work>) = (with_squares(1, AMPLE, here, view), [])
+    r.follow(1000, mut work)
+    r.look(near, view)
+    r.follow(1000, mut work)
+    assert work == [Work.Chunk { slot: 0, pos: here }, Work.Chunk { slot: 1, pos: near }]
+    // Both slots have a job, so the third chunk waits for one to be back.
+    r.look(here, view)
+    r.follow(1000, mut work)
+    assert work.len() == 2 && r.wanted() == []
+    r.done(work[0])
+    assert r.held(here) is .None
+    r.follow(1000, mut work)
+    assert work[2] == Work.Chunk { slot: 0, pos: here }
+    r.done(work[2])
+    r.done(work[1])
+    assert r.held(here) == .Some(0) && r.held(near) is .None && r.is_at_rest()
+}
+
+test "the books follow a flight without an allocation" {
+    let (view, work): (ViewDistance, Vec<Work>) = (seeing(4, 2), Vec.with_capacity(256))
+    let limits = Limits { completions: 256, held_changes: 128, view_distance_checks: 4096, held_checks: 4096 }
+    let r = Replica.new(view.kept_chunks(), 4, limits)
+    let (before, handed) = (std.perf.heap_allocs(), 0u64)
+    for n in 0i32..2000 {
+        r.look(at(n / 4, n / 50 % 3, -n / 9), view)
+        work.clear()
+        r.follow(256, mut work)
+        for one in work { r.done(one) }
+        handed += work.len()
+    }
+    let allocated = std.perf.heap_allocs() - before
+    std.test.assert_eq("allocations", allocated, 0)
+    // It went far enough to let go many times what it holds.
+    assert handed > 10 * view.kept_chunks()
+}

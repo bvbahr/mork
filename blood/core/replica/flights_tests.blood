@@ -1,0 +1,256 @@
+/// Holds the books to a slow and obvious telling of what should be held, over drawn flights whose jobs come back in a drawn
+/// order.
+namespace core.replica
+
+/// What the view from a point asks for, looked up chunk by chunk.
+priv struct Plain {
+    centre: core.world.coords.ChunkPos,
+    view: ViewDistance,
+    /// The squares that hold any chunk of the view or of the ring around it.
+    touched: Vec<[i64; 2]>,
+}
+
+priv fn Plain.of(centre: core.world.coords.ChunkPos, view: ViewDistance) -> Plain {
+    let (touched, reach): (Vec<[i64; 2]>, i32) = ([], view.horizontal.to_i32() + 1)
+    for x in centre.x - reach..=centre.x + reach {
+        for z in centre.z - reach..=centre.z + reach {
+            if !touched.contains(square_of(at(x, 0, z))) { touched.push(square_of(at(x, 0, z))) }
+        }
+    }
+    Plain { centre, view, touched }
+}
+
+priv fn Plain.away(p: Plain, pos: core.world.coords.ChunkPos) -> i32 {
+    let out: i32 = 0
+    for along in [pos.x - p.centre.x, pos.y - p.centre.y, pos.z - p.centre.z] { out = std.num.max(out, along.abs()) }
+    out
+}
+
+priv fn Plain.sees(p: Plain, pos: core.world.coords.ChunkPos) -> bool {
+    let (wide, tall) = (p.view.horizontal.to_i32(), p.view.vertical.to_i32())
+    (pos.x - p.centre.x).abs() <= wide && (pos.z - p.centre.z).abs() <= wide && (pos.y - p.centre.y).abs() <= tall
+}
+
+priv fn Plain.seen(p: Plain) -> Vec<core.world.coords.ChunkPos> {
+    [pos for pos in box(p.centre, p.view) if pos.in_world()]
+}
+
+/// Whether the squares of the chunk's column and of the eight round it are all touched.
+priv fn Plain.may_hold(p: Plain, pos: core.world.coords.ChunkPos) -> bool {
+    for x in pos.x - 1..=pos.x + 1 {
+        for z in pos.z - 1..=pos.z + 1 { if !p.touched.contains(square_of(at(x, 0, z))) { return false } }
+    }
+    true
+}
+
+priv fn Plain.level(p: Plain, away: i32) -> u8 {
+    if away > p.view.coarse_beyond[1].to_i32() {
+        2
+    } else if away > p.view.coarse_beyond[0].to_i32() {
+        1
+    } else {
+        0
+    }
+}
+
+/// Whether a chunk that had `level` keeps it: one a chunk nearer or farther has it, or one between.
+priv fn Plain.keeps(p: Plain, pos: core.world.coords.ChunkPos, level: u8) -> bool {
+    level >= p.level(p.away(pos) - 1) && level <= p.level(p.away(pos) + 1)
+}
+
+/// Books in flight, with the jobs that are out.
+priv struct Flight {
+    books: Replica,
+    plain: Plain,
+    out: Vec<Work>,
+    /// What lies in the squares' slots, by the jobs that came back.
+    squares: [Option<[i64; 2]>; 4] = [.None; 4],
+    jobs: u64,
+}
+
+priv fn Flight.look(mut f: Flight, centre: core.world.coords.ChunkPos, view: ViewDistance) {
+    f.books.look(centre, view)
+    f.plain = Plain.of(centre, view)
+}
+
+/// A job that is out comes back.
+priv fn Flight.back(mut f: Flight, mut r: std.rand.Rng) {
+    if f.out.len() == 0 { return }
+    let .Ok(work) = try f.out.swap_remove(r.below(f.out.len())) else { assert false }
+    if work is .Square { slot, square } { f.squares[slot] = .Some(square) }
+    f.books.done(work)
+}
+
+/// A job's slot has no other job, and the square that a chunk is made from is whole while it is.
+priv fn Flight.hand(mut f: Flight, work: Work) {
+    for other in f.out {
+        match (work, other) {
+            (.Chunk { slot, pos }, .Chunk { slot: taken, .. }) => assert slot != taken,
+            (.Square { .. }, .Square { .. }) => assert false,
+            (.Square { slot, .. }, .Chunk { pos, .. }) | (.Chunk { pos, .. }, .Square { slot, .. }) => {
+                assert slot.to_u64() != square_slot(square_of(pos))
+            }
+        }
+    }
+    match work {
+        .Chunk { slot, pos } => {
+            assert f.plain.sees(pos) && pos.in_world() && f.squares[square_slot(square_of(pos))] == .Some(square_of(pos))
+            assert f.books.levels[slot] == f.plain.level(f.plain.away(pos))
+        }
+        .Square { slot, square } => assert f.plain.touched.contains(square) && f.squares[slot] != .Some(square),
+    }
+    f.out.push(work)
+}
+
+/// One call of the books, held to what one may do and to why it may.
+priv fn Flight.call(mut f: Flight) {
+    let (places, levels, left) = (f.books.places.clone(), f.books.levels.clone(), f.books.checks_left)
+    let (from, work): (Option<Within>, Vec<Work>) = (f.books.within, [])
+    f.books.follow(f.jobs - f.out.len(), mut work)
+    assert f.out.len() + work.len() <= f.jobs
+    for one in work { f.hand(one) }
+    let limits = f.books.limits
+
+    // The walk looked at no more than it may.
+    let (.Some(walk_from), .Some(walk_to)) = (from, f.books.within) else { assert false }
+    let (ahead, looked) = (walk_from, 0u32)
+    while (ahead.ring, ahead.at) < (walk_to.ring, walk_to.at) && ahead.next() is .Some(_) { looked += 1 }
+    assert looked <= limits.view_distance_checks && left - f.books.checks_left <= limits.held_checks.to_u64()
+
+    let (changes, off_squares, nearest_gone): (u32, u64, i32) = (0, 0, std.i32.MAX)
+    for slot in 0..places.len() {
+        let .Some(pos) = places[slot] else { continue }
+        if f.books.places[slot] == .Some(pos) {
+            let (level, now) = (levels[slot], f.books.levels[slot])
+            assert now == level || !f.plain.keeps(pos, level) && now == f.plain.level(f.plain.away(pos))
+            continue
+        }
+        changes += 1
+        assert !f.plain.sees(pos)
+        if f.plain.may_hold(pos) { nearest_gone = std.num.min(nearest_gone, f.plain.away(pos)) } else { off_squares += 1 }
+    }
+    // What its square didn't drive out went for want of room, the farthest first.
+    if nearest_gone != std.i32.MAX {
+        assert f.books.wanted().len() + off_squares + 1 >= f.books.most
+        for place in f.books.places {
+            if place is .Some(pos) { assert f.plain.sees(pos) || f.plain.away(pos) <= nearest_gone }
+        }
+    }
+    let farthest: i32 = -1
+    for one in work {
+        if one is .Chunk { pos, .. } {
+            changes += 1
+            farthest = std.num.max(farthest, f.plain.away(pos))
+        }
+    }
+    assert changes <= limits.held_changes
+    // Nothing nearer that could be made was left.
+    for pos in f.plain.seen() {
+        if f.plain.away(pos) < farthest && f.books.slots.get(pos) is .None { assert !f.books.square_there(square_of(pos)) }
+    }
+    f.hold_together()
+}
+
+/// The books agree with themselves: no chunk has two slots, and no slot is lost.
+priv fn Flight.hold_together(f: Flight) {
+    let (wanted, free): (u64, u64) = (0, 0)
+    for slot in 0..f.books.places.len() {
+        if f.books.places[slot] is .Some(pos) {
+            wanted += 1
+            assert f.books.slots.get(pos) == .Some(slot.to_u32())
+        }
+        if f.books.states[slot] == .Free { free += 1 }
+        assert f.books.places[slot] is .Some(_) == (f.books.states[slot] is .Making | .Held)
+    }
+    assert wanted == f.books.slots.len() && wanted <= f.books.most && free == f.books.free.len()
+    assert f.books.out == f.out.len()
+}
+
+/// Once all is at rest, what is held is what the plain telling has.
+priv fn Flight.at_rest(f: Flight, label: str) needs { std.test.Asserts } {
+    assert f.out.len() == 0
+    for square in f.plain.touched { assert f.squares[square_slot(square)] == .Some(square) }
+    for pos in f.plain.seen() { std.test.assert_msg(f.books.held(pos) is .Some(_), "$label: $pos is not held") }
+    for slot in 0..f.books.places.len() {
+        if f.books.places[slot] is .Some(pos) {
+            assert f.plain.may_hold(pos)
+            std.test.assert_msg(f.plain.keeps(pos, f.books.levels[slot]), "$label: $pos is at level ${f.books.levels[slot]}")
+        }
+    }
+    let seen = f.plain.seen().len().to_u32()
+    assert f.books.view_held() == [seen, seen]
+}
+
+@derive(Copy, Eq) enum Kind { Steady, Turning, Leaping, Rim, Floor }
+
+priv const KINDS: [Kind; 5] = [.Steady, .Turning, .Leaping, .Rim, .Floor]
+
+priv fn drawn_view(mut r: std.rand.Rng) -> ViewDistance {
+    let nearer = r.below(4).to_u32()
+    ViewDistance {
+        horizontal: 1 + r.below(4).to_u32(),
+        vertical: r.below(3).to_u32(),
+        coarse_beyond: [nearer, nearer + r.below(3).to_u32()],
+    }
+}
+
+/// Where a flight begins: half of them by the corner of four squares.
+priv fn start(kind: Kind, mut r: std.rand.Rng) -> core.world.coords.ChunkPos {
+    let near = if r.below(2) == 0 || kind == .Turning { 3 } else { 64 }
+    let (x, y, z) = (r.range_i32(-3, 3) * 128 + r.range_i32(-near, near), r.range_i32(-5, 5), r.range_i32(-near, near))
+    match kind {
+        .Rim => at((core.world.coords.MAX_CHUNK_XZ.to_i32() - 3) * (if x % 2 == 0 { 1 } else { -1 }), y, z),
+        .Floor => at(x, if x % 2 == 0 { core.world.coords.MIN_CHUNK_Y + 1 } else { core.world.coords.MAX_CHUNK_Y - 2 }, z),
+        _ => at(x, y, z),
+    }
+}
+
+priv fn step(kind: Kind, mut r: std.rand.Rng, from: core.world.coords.ChunkPos, way: [i32; 3], n: u64)
+    -> core.world.coords.ChunkPos
+{
+    match kind {
+        .Steady => at(from.x + way[0], from.y + (if n % 5 == 0 { way[1] } else { 0 }), from.z + way[2]),
+        .Turning => {
+            let to = if n % 2 == 0 { 1 } else { -1 }
+            at(from.x + to, from.y, from.z + way[2].abs() * to)
+        }
+        .Leaping => at(from.x + r.range_i32(-150, 150), from.y + r.range_i32(-8, 8), from.z + r.range_i32(-20, 20)),
+        .Rim | .Floor => at(from.x + r.range_i32(-1, 2), from.y + r.range_i32(-1, 2), from.z + r.range_i32(-1, 2)),
+    }
+}
+
+priv fn fly(seed: u64) needs { std.test.Asserts } {
+    let (r, kind) = (std.rand.seeded(seed), KINDS[seed % 5])
+    let (centre, view) = (start(kind, mut r), drawn_view(mut r))
+    let limits = Limits {
+        completions: 1,
+        held_changes: 4 + r.below(40).to_u32(),
+        view_distance_checks: 10 + r.below(200).to_u32(),
+        held_checks: 5 + r.below(200).to_u32(),
+    }
+    let books = Replica.new(ViewDistance { horizontal: 4, vertical: 2, coarse_beyond: [0, 0] }.kept_chunks(), 1 + r.below(8), limits)
+    let f = Flight { books, plain: Plain.of(centre, view), out: [], jobs: 1 + r.below(50) }
+    f.look(centre, view)
+    let way = [r.range_i32(-1, 2), r.range_i32(-1, 2), r.range_i32(-1, 2)]
+    for n in 0u64..25 {
+        for _ in 0..r.below(6) {
+            for _ in 0..r.below(f.out.len() + 1) { f.back(mut r) }
+            f.call()
+        }
+        centre = step(kind, mut r, centre, way, n)
+        if r.below(10) == 0 { view = drawn_view(mut r) }
+        f.look(centre, view)
+    }
+    let calls: u64 = 0
+    while !f.books.is_at_rest() {
+        for _ in 0..1 + r.below(f.out.len() + 1) { f.back(mut r) }
+        f.call()
+        calls += 1
+        std.test.assert_msg(calls < 2000, "flight $seed is never at rest")
+    }
+    f.at_rest("flight $seed")
+}
+
+test "over 200 drawn flights the books hold what a plain telling has, and no call does more than it may" {
+    for seed in 0u64..200 { fly(seed) }
+}

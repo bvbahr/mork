@@ -1,0 +1,259 @@
+/// The books of the world held round a point: which chunk and which map square lie in which slot, what is being made, and
+/// what comes next. They are plain values of whoever decides, without threads, locks or a clock: told where the point is
+/// and what came back, they say what to hand out.
+///
+/// A slot belongs to a job from the time the job is handed out until it is back, also where its chunk was let go meanwhile:
+/// what it made is then dropped, and only then the slot is another's. That is what keeps a writer from a reader, and from
+/// another writer, as the slots themselves have no lock.
+namespace core.replica
+
+/// What one call may do of each kind of work, so that it keeps within its share of a frame (D-CBCY4M2MH23FPM7A). What is
+/// past it waits for the next call.
+@derive(Copy)
+pub struct Limits {
+    /// Jobs taken back. Their owner counts these, as it has them from its threads.
+    pub completions: u32,
+    /// Chunks handed out to be made or let go.
+    pub held_changes: u32,
+    /// Chunks of the view distance looked at, whether handed out then or found there. What the walk goes past counts as
+    /// none.
+    pub view_distance_checks: u32,
+    /// Slots looked at after the centre moved, for the level of their chunks and for whether they may still be held.
+    pub held_checks: u32,
+}
+
+/// A job: what is made, and the slot it is put in.
+@derive(Copy, Eq, Show)
+pub enum Work {
+    Square { slot: u32, square: [i64; 2] },
+    /// Reads the square that the chunk lies in.
+    Chunk { slot: u32, pos: core.world.coords.ChunkPos },
+}
+
+@derive(Copy, Eq, Show)
+enum SlotState {
+    Free,
+    Making,
+    Held,
+    /// Its chunk was let go while it was made.
+    Left,
+}
+
+/// A view distance that the books were not made for, or one wider than a map square.
+pub struct TooWide { }
+
+pub struct Replica {
+    limits: Limits,
+    /// How many chunks may be wanted. There are more slots than that, for chunks let go whose jobs are still out.
+    most: u64,
+    within: Option<Within> = .None,
+    squares: [SquareRecord; 4] = [SquareRecord {}; 4],
+    /// By slot: the chunk that is or will be there, while it is wanted.
+    places: Vec<Option<core.world.coords.ChunkPos>>,
+    states: Vec<SlotState>,
+    /// By slot: how coarse its chunk is meshed.
+    levels: Vec<u8>,
+    free: Vec<u32>,
+    /// The slots of the chunks wanted.
+    slots: Table,
+    /// The wanted chunks farthest outside the view distance, farthest first, as the call under way found them.
+    farthest: Vec<(i32, core.world.coords.ChunkPos)>,
+    next_check: u64 = 0,
+    checks_left: u64 = 0,
+    out: u64 = 0,
+}
+
+/// Books for `most` chunks (`ViewDistance.kept_chunks`) and `spare` slots beside those.
+pub fn Replica.new(most: u64, spare: u64, limits: Limits) -> Replica {
+    let slots = most + spare
+    Replica {
+        limits,
+        most,
+        places: Vec.filled(slots, .None),
+        states: Vec.filled(slots, .Free),
+        levels: Vec.filled(slots, 0u8),
+        // The lowest is taken first.
+        free: [(slots - 1 - n).to_u32() for n in 0..slots],
+        slots: Table.new(most),
+        farthest: Vec.with_capacity(limits.held_changes.to_u64() + 1),
+    }
+}
+
+/// Says where the client looks from and how far it sees: what is held follows, a bounded part of the way at each call of
+/// `follow`. The centre may lie past the world's rim, but its view's chunks have to have places in `i32`.
+pub fn Replica.look_from(mut r: Replica, centre: core.world.coords.ChunkPos, view: ViewDistance) fails { TooWide } {
+    if !view.fits_a_square() || view.vertical > core.world.coords.WORLD_HEIGHT_METRES || view.chunks() > r.most {
+        fail TooWide {}
+    }
+    let within = Within.of(centre, view)
+    if r.within is .Some(before) && before.is_as_far(within) {
+        if before.centre == centre { return }
+        // What was walked stays walked while the view distance is the same and it stays within it.
+        within.walked = before.walked_from(centre)
+    }
+    r.within = .Some(within)
+    r.want_squares(within)
+    r.checks_left = r.places.len()
+}
+
+/// Says that a job is back.
+pub fn Replica.done(mut r: Replica, work: Work) {
+    r.out -= 1
+    match work {
+        .Square { slot, square } => {
+            let record = r.squares[slot]
+            assert record.making == .Some(square)
+            record.holds = .Some(square)
+            record.making = .None
+            r.squares[slot] = record
+            // The walk comes back for the chunks it passed over.
+            if record.wanted == .Some(square) && r.within is .Some(within) && within.passed_over {
+                let anew = within
+                anew.start_over()
+                r.within = .Some(anew)
+            }
+        }
+        .Chunk { slot, pos } => {
+            r.squares[square_slot(square_of(pos))].readers -= 1
+            if r.states[slot] == .Left {
+                r.states[slot] = .Free
+                r.free.push(slot)
+            } else {
+                assert r.states[slot] == .Making && r.places[slot] == .Some(pos)
+                r.states[slot] = .Held
+            }
+        }
+    }
+}
+
+/// Goes on as far as one call may: lets go what there is no room for or no square, and adds to `work` what is to be handed
+/// out next, nearest first, until it has `most` jobs. Whoever calls it hands out all of them.
+pub fn Replica.follow(mut r: Replica, most: u64, mut work: Vec<Work>) {
+    let .Some(within) = r.within else { return }
+    let before = work.len()
+    if work.len() < most && r.next_square(within) is .Some(next) {
+        if next is .Square { slot, square } {
+            r.squares[slot].holds = .None
+            r.squares[slot].making = .Some(square)
+        }
+        work.push(next)
+    }
+    let changes = r.follow_view_distance(mut within, most, mut work)
+    r.check_again(within, changes)
+    r.within = .Some(within)
+    r.out += work.len() - before
+}
+
+/// Takes what is held a bounded step towards the view distance: hands out the nearest chunks of it that are not there, and
+/// makes room for them by letting go the chunk farthest outside it. How many it handed out or let go.
+priv fn Replica.follow_view_distance(mut r: Replica, mut within: Within, most: u64, mut work: Vec<Work>) -> u32 {
+    let (changes, checks): (u32, u32) = (0, 0)
+    // How many of `farthest` are let go, once they are found.
+    let gone: Option<u64> = .None
+    while changes < r.limits.held_changes && checks < r.limits.view_distance_checks && work.len() < most {
+        let .Some(pos) = within.next() else { break }
+        checks += 1
+        if !pos.in_world() || r.slots.get(pos) is .Some(_) { continue }
+        let square = square_of(pos)
+        if !r.square_there(square) {
+            within.passed_over = true
+            continue
+        }
+        if r.slots.len() == r.most {
+            within.back()
+            // Nothing comes outside the view distance while it is followed, so one scan finds all the chunks that this
+            // call may let go.
+            if gone is .None { r.find_farthest(within) }
+            let next = gone ?? 0
+            if next == r.farthest.len() { break }
+            r.let_go(r.farthest[next].1)
+            gone = .Some(next + 1)
+            changes += 1
+            continue
+        }
+        let slot = match try r.free.pop() {
+            .Ok(slot) => slot,
+            .Err(_) => {
+                // Jobs that are out for chunks let go have the slots that are left.
+                within.back()
+                break
+            }
+        }
+        r.places[slot] = .Some(pos)
+        r.states[slot] = .Making
+        r.levels[slot] = within.level(pos)
+        r.slots.put(pos, slot)
+        r.squares[square_slot(square)].readers += 1
+        work.push(.Chunk { slot, pos })
+        changes += 1
+    }
+    changes
+}
+
+/// Lets a wanted chunk go. Its slot is free once no job has it.
+priv fn Replica.let_go(mut r: Replica, pos: core.world.coords.ChunkPos) {
+    let .Some(slot) = r.slots.get(pos) else { assert false }
+    r.slots.remove(pos)
+    r.places[slot] = .None
+    if r.states[slot] == .Making {
+        r.states[slot] = .Left
+    } else {
+        r.states[slot] = .Free
+        r.free.push(slot)
+    }
+}
+
+/// Finds the wanted chunks farthest outside the view distance, as many as a call may let go.
+priv fn Replica.find_farthest(mut r: Replica, within: Within) {
+    r.farthest.clear()
+    let most = r.limits.held_changes.to_u64()
+    for place in r.places {
+        if place is .Some(pos) && !within.holds(pos) {
+            r.farthest.insert_top_k((within.distance(pos), pos), most) { a, b => a.0 > b.0 }
+        }
+    }
+}
+
+/// Looks at the next of the slots since the centre moved, as many as a call may. A chunk that may not be held any more is
+/// let go, and each other gets the level that its distance keeps it at. It stops at one that is to be let go when the
+/// call's `held_changes` are spent, `spent` of them already, and goes on from there.
+priv fn Replica.check_again(mut r: Replica, within: Within, spent: u32) {
+    let changes = spent
+    for _ in 0..std.num.min(r.checks_left, r.limits.held_checks.to_u64()) {
+        let slot = r.next_check
+        if r.places[slot] is .Some(pos) {
+            if within.may_hold(pos) {
+                r.levels[slot] = within.level_keeping(pos, r.levels[slot])
+            } else {
+                if changes == r.limits.held_changes { break }
+                r.let_go(pos)
+                changes += 1
+            }
+        }
+        r.next_check = (slot + 1) % r.places.len()
+        r.checks_left -= 1
+    }
+}
+
+/// The slot of the chunk at `pos`, where it is held.
+pub fn Replica.held(r: Replica, pos: core.world.coords.ChunkPos) -> Option<u32> {
+    let slot = r.slots.get(pos)?
+    if r.states[slot] == .Held { .Some(slot) } else { .None }
+}
+
+/// How many chunks are held within the view distance, and how many of the world lie within it. It looks at every slot, so it
+/// is asked for a loading picture or a figure, and not by what decides.
+pub fn Replica.view_held(r: Replica) -> [u32; 2] {
+    let .Some(within) = r.within else { return [0, 0] }
+    let held: u32 = 0
+    for slot in 0..r.places.len() {
+        if r.states[slot] == .Held && r.places[slot] is .Some(pos) && within.holds(pos) { held += 1 }
+    }
+    [held, within.centre.chunks_in_world_around(within.horizontal, within.vertical)]
+}
+
+/// Whether nothing is out and nothing is left to do until the point moves.
+pub fn Replica.is_at_rest(r: Replica) -> bool {
+    let walked = if r.within is .Some(within) { within.is_walked() && r.next_square(within) is .None } else { true }
+    walked && r.out == 0 && r.checks_left == 0
+}

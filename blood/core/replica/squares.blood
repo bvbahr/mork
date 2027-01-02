@@ -1,0 +1,73 @@
+/// The client's squares of the map: four slots by parity, one for each square the view can touch. Nothing waits for an
+/// event here, but for a state that is compared at every call, so that no wait is missed: a chunk is handed out only while
+/// its square is there.
+namespace core.replica
+
+/// The chunks a map square's side holds.
+const SQUARE_CHUNKS: i64 = core.world.map.SQUARE / core.world.coords.EDGE.to_i64()
+
+/// As many as the squares that a view no wider than one can touch.
+pub const SQUARE_SLOTS: u64 = 4
+
+/// The map square that the chunk at `pos` lies in.
+pub fn square_of(pos: core.world.coords.ChunkPos) -> [i64; 2] {
+    [pos.x.to_i64().div_floor(SQUARE_CHUNKS), pos.z.to_i64().div_floor(SQUARE_CHUNKS)]
+}
+
+/// The slot of a square: by its parity, so that the squares a view touches never share one.
+pub fn square_slot(square: [i64; 2]) -> u64 { (square[0] & 1 | (square[1] & 1) << 1).to_u64() }
+
+/// What the books know of a square's slot.
+@derive(Copy, Eq)
+struct SquareRecord {
+    /// The view's square of this slot's parity, by the last look; none where the view touches none.
+    wanted: Option<[i64; 2]> = .None,
+    /// The square whole in the slot.
+    holds: Option<[i64; 2]> = .None,
+    /// The square handed out to be made there, until it is back, whatever the view does meanwhile.
+    making: Option<[i64; 2]> = .None,
+    /// The jobs out that read the slot.
+    readers: u32 = 0,
+}
+
+/// Whether a job that reads `square` may be handed out: whole in its slot, wanted, and none being made there.
+fn Replica.square_there(r: Replica, square: [i64; 2]) -> bool {
+    let record = r.squares[square_slot(square)]
+    record.making is .None && record.holds == .Some(square) && record.wanted == .Some(square)
+}
+
+/// Sets each slot's wanted square to the one of its parity that the view now touches.
+fn Replica.want_squares(mut r: Replica, within: Within) {
+    let (along_x, along_z) = (within.squares_along(within.centre.x), within.squares_along(within.centre.z))
+    for slot in 0..SQUARE_SLOTS { r.squares[slot].wanted = .None }
+    for x in along_x[0]..=along_x[1] {
+        for z in along_z[0]..=along_z[1] { r.squares[square_slot([x, z])].wanted = .Some([x, z]) }
+    }
+}
+
+/// How many chunks `square` is from the one looked from, on the ground.
+priv fn Within.square_distance(w: Within, square: [i64; 2]) -> i64 {
+    let out: i64 = 0
+    for (centre, at) in [(w.centre.x.to_i64(), square[0]), (w.centre.z.to_i64(), square[1])] {
+        let low = at * SQUARE_CHUNKS
+        out = std.num.max(out, std.num.max(low - centre, centre - (low + SQUARE_CHUNKS - 1)))
+    }
+    out
+}
+
+/// The nearest square wanted and not there, if no other is being made and no job reads its slot. One at a time, as making
+/// one keeps a thread for many chunks' time.
+fn Replica.next_square(r: Replica, within: Within) -> Option<Work> {
+    let best: Option<(i64, u64, [i64; 2])> = .None
+    for slot in 0..SQUARE_SLOTS {
+        let record = r.squares[slot]
+        if record.making is .Some(_) { return .None }
+        let .Some(square) = record.wanted else { continue }
+        if record.holds == .Some(square) || record.readers > 0 { continue }
+        let distance = within.square_distance(square)
+        if best is .Some((nearest, _, _)) && nearest <= distance { continue }
+        best = .Some((distance, slot, square))
+    }
+    let .Some((_, slot, square)) = best else { return .None }
+    .Some(.Square { slot: slot.to_u32(), square })
+}

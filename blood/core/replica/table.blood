@@ -1,0 +1,69 @@
+/// A table from chunks' places to slots, of a room fixed when it is made (D-PSG42SGCEEZ762OS). Open addressing at no more
+/// than half full, so that a look is a probe or two, and a removal moves the entries behind it back, so that it leaves
+/// nothing behind. std's `Map` is as fast and made itself anew once in half a million changes, whatever room it was given.
+namespace core.replica
+
+/// What an entry without a chunk has.
+priv const NO_SLOT: u32 = std.u32.MAX
+
+@derive(Copy)
+priv struct TableEntry { pos: core.world.coords.ChunkPos, slot: u32 }
+
+struct Table { priv entries: Vec<TableEntry>, priv most: u64, priv len: u64 = 0 }
+
+fn Table.new(most: u64) -> Table {
+    let none = TableEntry { pos: core.world.coords.ChunkPos.new(0, 0, 0), slot: NO_SLOT }
+    let places: u64 = 1
+    while places < 2 * most { places *= 2 }
+    Table { entries: Vec.filled(places, none), most }
+}
+
+fn Table.len(t: Table) -> u64 { t.len }
+
+priv fn Table.home(t: Table, pos: core.world.coords.ChunkPos) -> u64 {
+    let h: u64 = 0x9e37_79b9_7f4a_7c15
+    for axis in [pos.x, pos.y, pos.z] {
+        h = (h ^ axis.to_u32().to_u64()).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        h ^= h >> 29
+    }
+    h & t.entries.len() - 1
+}
+
+/// Where `pos` is, or the empty place it would take. It ends, as half the places are empty.
+priv fn Table.find(t: Table, pos: core.world.coords.ChunkPos) -> u64 {
+    let at = t.home(pos)
+    while t.entries[at].slot != NO_SLOT && t.entries[at].pos != pos { at = at + 1 & t.entries.len() - 1 }
+    at
+}
+
+fn Table.get(t: Table, pos: core.world.coords.ChunkPos) -> Option<u32> {
+    let slot = t.entries[t.find(pos)].slot
+    if slot == NO_SLOT { .None } else { .Some(slot) }
+}
+
+/// Puts a chunk in that isn't there. Traps where there is no room, as its caller counts.
+fn Table.put(mut t: Table, pos: core.world.coords.ChunkPos, slot: u32) {
+    let at = t.find(pos)
+    assert t.entries[at].slot == NO_SLOT && t.len < t.most
+    t.entries[at] = TableEntry { pos, slot }
+    t.len += 1
+}
+
+/// Takes out a chunk that is there.
+fn Table.remove(mut t: Table, pos: core.world.coords.ChunkPos) {
+    let (gap, mask) = (t.find(pos), t.entries.len() - 1)
+    assert t.entries[gap].slot != NO_SLOT
+    t.len -= 1
+    let at = gap
+    loop {
+        at = at + 1 & mask
+        let entry = t.entries[at]
+        if entry.slot == NO_SLOT { break }
+        // It may move into the gap unless its home lies between the two.
+        if at.wrapping_sub(t.home(entry.pos)) & mask >= at.wrapping_sub(gap) & mask {
+            t.entries[gap] = entry
+            gap = at
+        }
+    }
+    t.entries[gap].slot = NO_SLOT
+}

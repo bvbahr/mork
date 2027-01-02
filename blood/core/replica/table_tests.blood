@@ -1,0 +1,32 @@
+namespace core.replica
+
+priv fn place(n: i32) -> core.world.coords.ChunkPos { core.world.coords.ChunkPos.new(n, -n, n / 3) }
+
+test "a place taken out of a table is forgotten, and those probed past it are still found" {
+    let table = Table.new(64)
+    for n in 0i32..64 { table.put(place(n), n.to_u32()) }
+    for n in 0i32..64 { if n % 3 == 0 { table.remove(place(n)) } }
+    for n in 0i32..64 {
+        std.test.assert_eq("$n", table.get(place(n)), if n % 3 == 0 { .None } else { .Some(n.to_u32()) })
+    }
+    assert table.len() == 42 && table.get(place(64)) is .None
+    table.put(place(0), 7)
+    assert table.get(place(0)) == .Some(7)
+}
+
+test "a table whose chunks come and go has what a list of them has" {
+    let (table, r) = (Table.new(40), std.rand.seeded(5))
+    let listed: Vec<(core.world.coords.ChunkPos, u32)> = []
+    for n in 0u32..20_000 {
+        if listed.len() == 40 || listed.len() > 0 && r.below(2) == 0 {
+            let (pos, _) = listed.swap_remove(r.below(listed.len()))?
+            table.remove(pos)
+        } else {
+            let pos = place(n.to_i32())
+            table.put(pos, n)
+            listed.push((pos, n))
+        }
+        assert table.len() == listed.len()
+        if n % 100 == 0 { for (pos, slot) in listed { assert table.get(pos) == .Some(slot) } }
+    }
+}
