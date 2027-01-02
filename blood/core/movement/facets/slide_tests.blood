@@ -1,0 +1,39 @@
+namespace core.movement.facets
+
+priv fn faces(of: [[i32; 3]]) -> Faces {
+    let faces = Faces.NONE
+    for normal in of { faces.add(normal) }
+    faces
+}
+
+test "a fall goes along the line of two faces that both push back" {
+    // Sides of a gully along x, 60 degrees each, the gully running down toward -x at about 45.
+    let gully = faces([[-100, 100, -173], [-100, 100, 173]]).way().get()?
+    assert gully.toward[0] < 0 && gully.toward[2] == 0
+    // Half of the fall is the squared sine of 45 degrees.
+    assert gully.slid(10_000) == (5000, [-5000, 0])
+    // A level one closes: nothing runs down it.
+    assert faces([[0, 100, -173], [0, 100, 173]]).way() is .None
+    // A slope that falls away from a wall is slid down as if the wall were not there.
+    let away = faces([[0, 100, 173], [1, 0, 0]]).way().get()?
+    assert away.toward[0] == 0 && away.toward[2] > 0
+    // One that falls into the wall is slid along it, on the line the two share.
+    let along = faces([[100, 100, 100], [-1, 0, 0]]).way().get()?
+    assert along.toward[0] == 0 && along.toward[2] > 0
+    // A roof turns nothing.
+    assert faces([[0, -1, 0]]).way().get()?.toward == [0, -1, 0]
+    assert faces([[0, 1, 0]]).way() is .None
+}
+
+test "a fourth face takes the oldest's place and one held is not held twice" {
+    let held = faces([[1, 0, 0], [0, 0, 1], [1, 0, 0], [-1, 0, 0]])
+    assert held.count == 3 && held.at(0) == [1, 0, 0]
+    held.add([0, 1, 0])
+    assert held.count == 3 && held.at(0) == [0, 1, 0] && held.at(1) == [0, 0, 1]
+}
+
+test "falls go where the Rust has them go" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_cases<core.recorded.slide.Fall>("slide", 64)?
+    }
+}

@@ -1,0 +1,44 @@
+namespace core.movement.facets.wide
+
+/// Numbers of every length up to `bits`.
+priv fn any(mut r: core.movement.facets.Rng, bits: u64) -> std.u64.Wide {
+    let length = r.next() % bits + 1
+    let (hi, lo) = (r.next() << 32 ^ r.next(), r.next() << 32 ^ r.next())
+    if length > 64 {
+        std.u64.Wide { hi: hi >> 128 - length | 1 << length - 65, lo }
+    } else {
+        std.u64.Wide { hi: 0, lo: lo >> 64 - length | 1 << length - 1 }
+    }
+}
+
+/// The rests are those that a guess beside the quotient would show: none, one, and all but one.
+test "a quotient is what the product was made of" {
+    let r = core.movement.facets.Rng { state: 77 }
+    let long: u64 = 0
+    for case in 0u64..400_000 {
+        let by = any(mut r, 96)
+        let quotient = r.next() % (1 << 32)
+        let less = if by.lo > 0 {
+            std.u64.Wide { hi: by.hi, lo: by.lo - 1 }
+        } else {
+            std.u64.Wide { hi: by.hi - 1, lo: std.u64.MAX }
+        }
+        let one = std.u64.Wide { hi: 0, lo: 1 }
+        let none = std.u64.Wide { hi: 0, lo: 0 }
+        let rest = if case % 3 == 0 || at_most(by, one) {
+            none
+        } else if case % 3 == 1 {
+            one
+        } else {
+            less
+        }
+        if by.hi > 0 { long += 1 }
+        let over = rest.hi != 0 || rest.lo != 0
+        assert divided(plus(times(by, quotient), rest), by) == Quotient { floor: quotient, over }
+    }
+    assert long > 100_000
+}
+
+test "a quotient rounds up where something is left over" {
+    assert Quotient { floor: 4, over: false }.ceil() == 4 && Quotient { floor: 4, over: true }.ceil() == 5
+}

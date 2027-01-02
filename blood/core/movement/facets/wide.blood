@@ -1,0 +1,46 @@
+/// Products past 64 bits and their quotients, as Blood has no whole number of 128.
+namespace core.movement.facets.wide
+
+/// A quotient rounded down, and whether anything is left over.
+@derive(Copy, Eq, Show)
+pub struct Quotient { pub floor: u64, pub over: bool }
+
+/// The quotient rounded up.
+pub fn Quotient.ceil(q: Quotient) -> u64 { if q.over { q.floor + 1 } else { q.floor } }
+
+pub fn times(w: std.u64.Wide, by: u64) -> std.u64.Wide {
+    let low = std.u64.mul_wide(w.lo, by)
+    std.u64.Wide { hi: w.hi * by + low.hi, lo: low.lo }
+}
+
+pub fn plus(a: std.u64.Wide, b: std.u64.Wide) -> std.u64.Wide {
+    let (lo, carry) = std.u64.add_carry(a.lo, b.lo, 0)
+    std.u64.Wide { hi: a.hi + b.hi + carry, lo }
+}
+
+/// Whether `a` is no more than `b`.
+pub fn at_most(a: std.u64.Wide, b: std.u64.Wide) -> bool { a.hi < b.hi || a.hi == b.hi && a.lo <= b.lo }
+
+/// `of / by`, for a quotient under 2^32 and a `by` from 1 to under 2^126.
+pub fn divided(of: std.u64.Wide, by: std.u64.Wide) -> Quotient {
+    if by.hi != 0 { return divided_by_wide(of, by) }
+    let (floor, rest) = std.u64.div_rem_wide(of, by.lo) ?? (std.u64.MAX, 1)
+    Quotient { floor, over: rest != 0 }
+}
+
+/// The processor divides by 64 bits at most, so both are cut until `by` has that many and then one is added to it: a
+/// guess that is never over. It is one under at most: `by` keeps 62 bits or more, so that what was cut and added is
+/// less than one part in 2^61 of a quotient under 2^32.
+@cold
+priv fn divided_by_wide(of: std.u64.Wide, by: std.u64.Wide) -> Quotient {
+    let cut = 65 - by.hi.leading_zeros()
+    let (guess, _) = std.u64.div_rem_wide(shifted(of, cut), shifted(by, cut).lo + 1) ?? (std.u64.MAX, 1)
+    let next = times(by, guess + 1)
+    let floor = if at_most(next, of) { guess + 1 } else { guess }
+    Quotient { floor, over: !at_most(of, times(by, floor)) }
+}
+
+/// Shifted right by 1 to 63.
+priv fn shifted(w: std.u64.Wide, by: u64) -> std.u64.Wide {
+    std.u64.Wide { hi: w.hi >> by, lo: w.hi << 64 - by | w.lo >> by }
+}
