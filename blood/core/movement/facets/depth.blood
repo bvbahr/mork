@@ -105,6 +105,9 @@ pub struct Shape {
     pub grows: [[i32; 3]; 6],
 }
 
+/// Of the depths at a cell's corners. In line, and with it `widened` and `ChunkGround.cell`: where one of the three is
+/// kept apart, a gather takes more than an eighth longer.
+@inline(always)
 pub fn Shape.of(nodes: [i16; 8]) -> Shape {
     let cell = widened(nodes)
     // Written out, as the corners' numbers are then known where it is built. In a loop they are looked up and checked,
@@ -131,6 +134,7 @@ priv fn held(cell: [i32; 8], t: u64) -> u32 {
 }
 
 /// A cell's depths as they are kept, in the type that they are reckoned in.
+@inline(always)
 pub fn widened(nodes: [i16; 8]) -> [i32; 8] {
     let cell: [i32; 8] = [0; 8]
     for i in 0u64..8 { cell[i] = nodes[i].to_i32() }
