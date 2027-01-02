@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# steady <rounds> <seconds> none|late|stall: whether Blood's sim keeps time as well as the Rust's. In each round `blood` and
+# `rust`, which stand beside it, tick at the same time, as what the host is doing decides more than the language. It ends
+# with 1 where Blood's 99th tick of 100 begins more than 1 ms later than the Rust's (the middle of the rounds'
+# differences), where Blood skips a tick in a round in which the Rust skips none, or where the sim's thread allocates.
+# `late` and `stall` are faults of Blood's that it has to find. Like `turns`, it needs nothing but bash, awk and sort.
+# On a loaded host it says nothing either way: there the Rust beside itself differs by more than the 1 ms too.
+set -euo pipefail
+shopt -s inherit_errexit
+cd "$(dirname "$0")"
+export LC_ALL=C
+rounds=$1 seconds=$2 fault=$3
+most_us=1000
+mkdir -p samples
+[ -s work ] || ./rust calibrate >work
+work=$(<work)
+# How much of the host was busy for two seconds, in percent, while nothing of ours runs.
+busy() {
+    local before after
+    before=$(head -n 1 /proc/stat)
+    sleep 2
+    after=$(head -n 1 /proc/stat)
+    printf '%s\n%s\n' "$before" "$after" | awk '
+        { all = 0; for (i = 2; i <= 9; i++) all += $i; idle = $5 + $6 }
+        NR == 1 { a = all; b = idle }
+        END { printf "%.0f", 100 * (1 - (idle - b) / (all - a)) }'
+}
+# of <file> <column> <share>: the microseconds that this share of the ticks are under.
+of() {
+    awk -v c="$2" 'NF == 3 { print $c }' "$1" | sort -n |
+        awk -v share="$3" '{ v[NR] = $1 } END { n = int(NR * share); printf "%.0f", v[n < 1 ? 1 : n] / 1000 }'
+}
+value() { awk -v name="$2" '$1 == name { print $2 }' "$1"; }
+echo "$rounds rounds of $seconds s, fault $fault, $work rounds of work; the host $(busy) % busy before, load $(cut -d ' ' -f 1-3 /proc/loadavg)"
+printf '%-6s %-6s %8s %8s %8s %8s %8s %8s %7s\n' round us middle "99 in 100" most "work mid" "work 99" skipped allocs
+failed=0 differences=()
+for ((round = 1; round <= rounds; round++)); do
+    ./rust "$work" "$seconds" >"samples/$fault.$round.rust" &
+    rust=$!
+    ./blood "$work" "$seconds" "$fault" >"samples/$fault.$round.blood"
+    wait "$rust"
+    for program in rust blood; do
+        file=samples/$fault.$round.$program
+        printf '%-6s %-6s %8s %8s %8s %8s %8s %8s %7s\n' "$round" "$program" "$(of "$file" 2 0.5)" "$(of "$file" 2 0.99)" \
+            "$(of "$file" 2 1)" "$(of "$file" 3 0.5)" "$(of "$file" 3 0.99)" "$(value "$file" skipped)" "$(value "$file" allocs)"
+    done
+    differences+=($(($(of "samples/$fault.$round.blood" 2 0.99) - $(of "samples/$fault.$round.rust" 2 0.99))))
+    if [ "$(value "samples/$fault.$round.rust" skipped)" = 0 ] && [ "$(value "samples/$fault.$round.blood" skipped)" != 0 ]; then
+        echo "steady: round $round: Blood skipped a tick and the Rust none"
+        failed=1
+    fi
+    if [ "$(value "samples/$fault.$round.blood" allocs)" != 0 ]; then
+        echo "steady: round $round: the sim's thread allocated"
+        failed=1
+    fi
+done
+middle=$(printf '%s\n' "${differences[@]}" | sort -n | awk '{ v[NR] = $1 } END { print v[int((NR + 1) / 2)] }')
+echo "Blood's 99th of 100 begins later by ${differences[*]} us, the middle $middle, of at most $most_us"
+if [ "$middle" -gt "$most_us" ]; then
+    echo "steady: Blood's ticks begin too late"
+    failed=1
+fi
+echo "the host $(busy) % busy after, load $(cut -d ' ' -f 1-3 /proc/loadavg)"
+[ "$failed" = 0 ] && echo "steady: kept time" || echo "steady: did not keep time"
+exit "$failed"

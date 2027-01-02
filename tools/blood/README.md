@@ -14,6 +14,7 @@ Run them from your own checkout; mise brings the pinned Blood with it.
 | `mise run blood:build [entry]` | builds the programs in release and prints where they are |
 | `mise run blood:oracle <piece> <chunks> <target>` | the Rust records many chunks, and the target's tests are held to them, in release |
 | `mise run blood:bench <piece>` | times a piece against the Rust, in turns |
+| `mise run blood:steady [seconds]` | whether the server's sim begins its ticks as punctually as the Rust's, both running at once |
 | `mise run check` | what a commit has to pass; it looks at what is staged, and runs the steps of the language that is |
 
 In a shell of your own, `. tools/blood/env.sh` sets what the tasks use, and `rust <command>` runs a Rust build: one at
@@ -64,5 +65,9 @@ it wants:
   does. A `Box` hides its fields, so we don't use one.
 - **Reaching outside**: `core` and `sim` ask for no service and read no clock, and the check searches them for it, as
   an empty `caps` still lets a function ask its caller for one. Their tests may.
+- **Threads of our own** come from `std.sys.Thread.spawn`. Blood lets no function cross to another thread, in a field
+  or captured, so what a thread does stands in its type (`server.pool.Job`). A layer with state is made on the
+  thread that uses it. What can fail is done before anything `linear` is held, or each way out has to give it back.
+- **A program's package** is used by no other: `blood:check` lets it pass, and `blood:build` then refuses its `main`.
 - **Test helpers** that another module's tests use are `pub fn` in a `_tests.blood`, and say in `needs` what they use,
   `std.test.Asserts` too.
