@@ -1,21 +1,37 @@
-// Carried light in a cave (`harness run glow-cave`): glow.content.ts's watched player with the glowstick, spawned
-// instead at voxel column (-311, 356) of the shipped world's terrain seed, on the lip of a pit whose floor runs
-// on +z into a tunnel under rock. A player stands where it spawns, under the open sky, so the run has it walk
-// forward (+z, the way a new player faces): it drops into the pit and walks on until the tunnel, three voxels
-// wide there, stops it at about z 190.7 m, feet at -18 m, some nine seconds in, where no sky light reaches its
-// eye or the air for a voxel round it, as core's movement and the lit world found it. The viewpoints are in the
-// tunnel behind it. glow-cave-unlit.content.ts is the same with an empty spawn kit. These numbers hold for the base
-// set's terrain seed, worldgen and player habitus: a change to any moves them.
+// Carried light in a tunnel (`harness run glow-cave`): a watched player with the glowstick spawned under open sky on
+// the road north of `places.tunnel` (`x = -444, z = 4265`), walking forward (+z) 11 m (`--stop-after 11`) until it
+// stands still on the dark tunnel floor (`z = 2143.75 m`, feet at `29.5 m`, sky light 0). Views look steeply down at
+// the carrier and the lit floor, avoiding both mouths (B-6DO6VXXXJZ2B7AKN); the tunnel's walls and roof are lost from
+// the view as natural-ground walls and roof fail the light check (B-QYI6DDNBG4CLUAAI). The first view holds long enough
+// for the carrier to stop whatever the load (L-FH5GKM55Y3M6E3HQ). glow-cave-unlit.content.ts is the same with an empty
+// spawn kit.
 import { change } from '../lib/overlay.ts';
-import glow from './glow.content.ts';
+import { ids } from '../packs.ts';
+import newGround from './new-ground.ts';
+import places from './places.ts';
 
-export default change(glow, {
-  'server.json': { players: { spawn_x: -311, spawn_z: 356 } },
+const [X, Z] = places.tunnel.spawn;
+const Y = places.tunnel.ground;
+
+export default change(newGround, {
+  'time.json': { day: { start_hour: 0 } },
+  'items.json': { spawn_kit: [`${ids.chemicalLights}:glowstick`] },
+  'server.json': {
+    idle_timeout_ms: 2000,
+    players: { spawn_x: X, spawn_z: 4265, spawn_spacing_voxels: 1 },
+  },
+  'client.json': {
+    visit: { centre: [Math.floor(X / 16), Math.floor(Y / 16), Math.floor(Z / 16)] },
+    window: { width: 1280, height: 720 },
+    world: { actors: 0, actor_depth_first_vertices: 1_000_000 },
+  },
   'view.json': {
+    render: { width: 1280, height: 720 },
     camera: {
+      travel_ms: 500,
       viewpoints: [
-        { name: 'behind', eye_m: [-155.25, -16.5, 187.75], target_m: [-155.25, -17.0, 190.7], hold_ms: 1000 },
-        { name: 'above', eye_m: [-156.0, -14.8, 186.75], target_m: [-155.25, -17.0, 190.7], hold_ms: 1000 },
+        { name: 'behind', eye_m: [-222.0, 32.8, 2142.4], target_m: [-221.0, 29.5, 2144.3], hold_ms: 8500 },
+        { name: 'above', eye_m: [-221.8, 33.3, 2142.8], target_m: [-220.8, 29.5, 2144.6], hold_ms: 1000 },
       ],
     },
   },
